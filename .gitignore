@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Environment variables (KHÔNG commit file .env thật lên Git!)
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+
+# Next.js build output
+frontend/.next/
+frontend/out/
+frontend/build/
+.vercel
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Coverage & misc
+coverage/
+*.tsbuildinfo
+next-env.d.ts

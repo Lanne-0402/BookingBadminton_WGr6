@@ -1,0 +1,273 @@
+# Badminton Booking Platform — Đồ Án Cuối Kỳ Lập Trình Web (Nhóm 6)
+
+> **Đề tài**: Nền tảng đặt lịch sân cầu lông trực tuyến (Fullstack Monorepo)
+> **Tech Stack**: Next.js (App Router + TypeScript + Tailwind CSS) · Node.js + Express · MongoDB Atlas (Mongoose) · JWT (Email + Password) · TanStack Query · Zustand · React Hook Form + Zod · Cloudinary · Swagger UI
+
+---
+
+## 1. Cấu Trúc Thư Mục Monorepo
+
+```text
+BookingBadminton_WGr6/
+├── README.md                        # Bản vẽ kỹ thuật, API Contract & Hướng dẫn cho nhóm
+├── .gitignore
+├── backend/                         # RESTful API (Node.js + Express + Mongoose)
+│   ├── .env.example
+│   ├── package.json
+│   └── src/
+│       ├── index.js                 # Entry point: kết nối MongoDB & khởi chạy server
+│       ├── app.js                   # Express app, CORS, Helmet, Morgan, Swagger, Routes
+│       ├── seed.js                  # Script tạo dữ liệu mẫu (npm run seed)
+│       ├── config/db.js             # Kết nối MongoDB Atlas
+│       ├── models/                  # 4 Mongoose Schemas (User, Facility, Court, Booking)
+│       ├── middlewares/             # auth.js (JWT), validate.js, errorHandler.js
+│       ├── utils/priceHelper.js     # Tính giá giờ thường/cao điểm, giảm giá, phụ kiện
+│       ├── swagger/swagger.js       # Cấu hình OpenAPI 3.0 (/api-docs)
+│       ├── routes/                  # authRoutes, facilityRoutes, courtRoutes, bookingRoutes, statsRoutes
+│       └── controllers/             # Controller tách riêng cho từng thành viên
+└── frontend/                        # Web App (Next.js App Router + Tailwind CSS)
+    ├── .env.example
+    ├── package.json
+    ├── app/                         # Các trang Public, Auth, My Bookings, Admin
+    ├── components/                  # Layout, Court cards, BookingWidget
+    ├── lib/api.ts                   # Axios instance + JWT Interceptor
+    ├── providers/QueryProvider.tsx  # TanStack Query + react-hot-toast
+    └── store/                       # Zustand stores (Auth, Favorites, Theme)
+```
+
+---
+
+## 2. Hướng Dẫn Cài Đặt & Chạy Local
+
+### Bước 1: Clone repo & cấu hình biến môi trường
+```bash
+git clone https://github.com/Lanne-0402/BookingBadminton_WGr6.git
+cd BookingBadminton_WGr6
+```
+
+- Tạo `backend/.env` từ `backend/.env.example` và điền `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, thông tin Cloudinary.
+- Tạo `frontend/.env.local` từ `frontend/.env.example`.
+
+### Bước 2: Chạy Backend
+```bash
+cd backend
+npm install
+npm run seed   # Khởi tạo dữ liệu mẫu (4 cơ sở, 12 sân, 5 đơn đặt, 3 tài khoản)
+npm run dev    # http://localhost:5000 | Swagger: http://localhost:5000/api-docs
+```
+
+**Tài khoản demo sau khi chạy `npm run seed`**:
+- **Admin**: `admin@badminton.vn` / `Admin@123`
+- **User**: `an.nguyen@ptit.edu.vn` / `User@123`
+
+### Bước 3: Chạy Frontend (mở terminal mới)
+```bash
+cd frontend
+npm install
+npm run dev    # http://localhost:3000
+```
+
+---
+
+## 3. Sơ Đồ Quan Hệ Dữ Liệu (ERD)
+
+```mermaid
+erDiagram
+    User ||--o{ Booking : "dat lich"
+    Facility ||--o{ Court : "gom cac san"
+    Facility ||--o{ Booking : "thong ke theo co so"
+    Court ||--o{ Booking : "duoc dat"
+
+    User {
+        ObjectId _id PK
+        string name
+        string email UK
+        string password
+        string phone
+        string role "USER | ADMIN"
+    }
+
+    Facility {
+        ObjectId _id PK
+        string name UK
+        string slug UK
+        string district
+        string address
+        string openTime "05:00"
+        string closeTime "23:00"
+        string[] amenities
+        string coverImage
+        boolean isActive
+    }
+
+    Court {
+        ObjectId _id PK
+        ObjectId facilityId FK
+        string name
+        string slug UK
+        string surfaceType "THAM_PVC | SAN_GO | TIEU_CHUAN"
+        number pricePerHour
+        number peakPricePerHour
+        string[] images
+        string status "ACTIVE | MAINTENANCE"
+        boolean isActive
+    }
+
+    Booking {
+        ObjectId _id PK
+        string bookingCode UK "BDM-20261205-0001"
+        ObjectId userId FK
+        ObjectId courtId FK
+        ObjectId facilityId FK
+        string date "YYYY-MM-DD"
+        string startTime "HH:00"
+        string endTime "HH:00"
+        number durationHours
+        number courtPrice
+        number discountAmount
+        number totalPrice
+        string status "PENDING | CONFIRMED | COMPLETED | CANCELLED"
+    }
+```
+
+> **Quy ước thời gian**: `date` lưu chuỗi `"YYYY-MM-DD"`, `startTime`/`endTime` lưu chuỗi `"HH:00"` (bước nhảy 1 tiếng tròn) để so sánh trùng lịch trực tiếp trong MongoDB mà không bị lệch múi giờ UTC.
+
+---
+
+## 4. Phân Công Nhiệm Vụ Nhóm 3 Người (33% – 33% – 33%)
+
+Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của phân hệ mình để code song song, tránh merge conflict và hiểu sâu toàn bộ luồng khi bảo vệ.
+
+| Khu vực | Thành viên 1 (Auth, Layout & DevOps) | Thành viên 2 (Cơ sở, Sân & SEO) | Thành viên 3 (Đặt lịch, Báo giá & Thống kê) |
+| :--- | :--- | :--- | :--- |
+| **Backend** | `authController.js`, `authRoutes.js`, `middlewares/auth.js`, cấu hình chung & Swagger | `facilityController.js`, `courtController.js`, upload Cloudinary, `seed.js` | `bookingController.js`, `statsController.js`, `priceHelper.js` |
+| **Frontend (User)** | `Navbar`, `Footer`, `lib/api.ts`, `store/`, `/login`, `/register`, `/profile`, `/favorites` | `/` (Home SSG/ISR), `/courts` (SSR filter/pagination), `/courts/[slug]` (ISR + Dynamic SEO) | `components/booking/BookingWidget.tsx`, `/my-bookings` (Optimistic Update) |
+| **Frontend (Admin)** | `admin/layout.tsx`, bảo vệ route Admin | `/admin/facilities`, `/admin/courts` (CRUD + upload ảnh) | `/admin/bookings` (duyệt đơn), `/admin/stats` (Dashboard thống kê) |
+| **Nhánh Git mẫu** | `feature/tv1-auth-api`, `feature/tv1-auth-ui` | `feature/tv2-court-api`, `feature/tv2-court-pages` | `feature/tv3-booking-api`, `feature/tv3-booking-ui` |
+
+---
+
+## 5. Quy Ước Chung API (API Contract)
+
+- **Base URL**: `http://localhost:5000/api`
+- **Authorization Header**: `Authorization: Bearer <accessToken>`
+- **Payload `req.user`** *(sau middleware `authenticate`)*:
+  ```js
+  req.user = { id: "66f1...", email: "an.nguyen@ptit.edu.vn", role: "USER" };
+  ```
+
+### Format JSON chuẩn
+- **Thành công (1 đối tượng)**: `{ "success": true, "message": "...", "data": { ... } }`
+- **Thành công (Danh sách phân trang)**:
+  ```json
+  {
+    "success": true,
+    "data": [],
+    "pagination": { "page": 1, "limit": 9, "total": 18, "totalPages": 2 }
+  }
+  ```
+- **Lỗi chung (`400`, `401`, `403`, `404`, `409`, `500`)**: `{ "success": false, "message": "Mô tả lỗi" }`
+- **Lỗi Validation (`422`)**:
+  ```json
+  {
+    "success": false,
+    "message": "Dữ liệu không hợp lệ",
+    "errors": [{ "field": "customerPhone", "message": "Số điện thoại VN không hợp lệ" }]
+  }
+  ```
+
+---
+
+## 6. Danh Sách Endpoints Chi Tiết
+
+### Nhóm A: Xác thực JWT & Tài khoản (`/api/auth`) — *TV1*
+
+| Method | Endpoint | Quyền | Mô tả |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | Đăng ký (`name`, `email`, `password`, `phone`) → `201` (trùng email → `409`) |
+| `POST` | `/api/auth/login` | Public | Đăng nhập (`email`, `password`) → trả `{ user, accessToken, refreshToken }` |
+| `POST` | `/api/auth/refresh` | Public | Cấp lại `accessToken` mới từ `refreshToken` hợp lệ |
+| `POST` | `/api/auth/logout` | User | Xóa `refreshToken` khỏi DB |
+| `GET` | `/api/auth/me` | User | Lấy thông tin tài khoản hiện tại |
+| `PUT` | `/api/auth/me` | User | Cập nhật `name`, `phone`, `avatar` |
+
+### Nhóm B: Cơ sở & Sân cầu lông (`/api/facilities`, `/api/courts`) — *TV2*
+
+| Method | Endpoint | Quyền | Mô tả & Ràng buộc |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/facilities` | Public | Danh sách cụm sân (lọc `?district=...&q=...`) kèm số lượng sân con |
+| `GET` | `/api/facilities/:slug` | Public | Chi tiết cụm sân + danh sách sân trực thuộc |
+| `POST` | `/api/facilities` | Admin | Tạo cơ sở mới → `201` (trùng tên/slug → `409`) |
+| `PUT` | `/api/facilities/:id` | Admin | Cập nhật thông tin cơ sở |
+| `DELETE` | `/api/facilities/:id` | Admin | Xóa cơ sở — **trả `409` nếu vẫn còn sân đang hoạt động** |
+| `GET` | `/api/courts` | Public | Lọc theo `q`, `facilityId`, `district`, `surfaceType`, `minPrice`, `maxPrice`, `amenities`, `sortBy`, `order`, `page`, `limit` |
+| `GET` | `/api/courts/:slug` | Public | Chi tiết sân (populate `facilityId`) |
+| `POST` | `/api/courts` | Admin | Thêm sân mới → `201` |
+| `PUT` | `/api/courts/:id` | Admin | Cập nhật sân / đổi trạng thái (`ACTIVE` / `MAINTENANCE`) |
+| `POST` | `/api/courts/:id/images` | Admin | Upload ảnh sân lên Cloudinary (`multipart/form-data`, field `images`) |
+| `DELETE` | `/api/courts/:id` | Admin | Ẩn/xóa sân — **trả `409` nếu còn đơn `PENDING`/`CONFIRMED` sắp tới** |
+
+### Nhóm C: Đặt lịch, Báo giá & Thống kê (`/api/bookings`, `/api/stats`) — *TV3*
+
+| Method | Endpoint | Quyền | Mô tả & Ràng buộc |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/courts/:courtId/slots?date=YYYY-MM-DD` | Public | Trả về danh sách khung giờ (`openTime` → `closeTime`) kèm trạng thái `available` / `booked` / `past` |
+| `POST` | `/api/bookings/quote` | Public | Tính báo giá tự động trên Backend (giờ thường/cao điểm, giảm 10% nếu ≥ 2h, cộng thuê vợt/ống cầu) |
+| `POST` | `/api/bookings` | User | Tạo đơn đặt → `201`. Kiểm tra sân `ACTIVE`, chặn quá khứ (`400`), **chống trùng giờ (`409`)**, tự tính lại tiền trên server |
+| `GET` | `/api/bookings/me` | User | Lịch sử đặt sân của tôi (lọc `?status=...&page=1&limit=10`) |
+| `GET` | `/api/bookings/:id` | User/Admin | Chi tiết đơn đặt (User chỉ xem đơn của mình, sai → `403`) |
+| `PATCH` | `/api/bookings/:id/cancel` | User | Hủy đơn — **chặn hủy (`409`) nếu đã `COMPLETED`/`CANCELLED` hoặc còn < 2 tiếng trước giờ chơi** |
+| `GET` | `/api/admin/bookings` | Admin | Toàn bộ đơn đặt (tìm `?q=BDM-...`, lọc `status`, `date`, `facilityId`, phân trang) |
+| `PATCH` | `/api/admin/bookings/:id/status` | Admin | Admin duyệt/chuyển trạng thái (`PENDING → CONFIRMED → COMPLETED / CANCELLED`) |
+| `GET` | `/api/stats/overview` | Admin | Doanh thu, số đơn theo trạng thái, tỷ lệ lấp đầy hôm nay, top 5 sân, doanh thu 7 ngày gần nhất |
+
+**Quy tắc tính giá (đã viết sẵn tại `backend/src/utils/priceHelper.js`)**:
+- **Giờ cao điểm**: `17:00` – `21:00` tính theo `peakPricePerHour`; giờ khác tính `pricePerHour`.
+- **Giảm giá**: Đặt liên tiếp `>= 2` giờ được giảm **10%** tiền sân.
+- **Phụ kiện**: Thuê vợt `25.000đ/chiếc`, Ống cầu `220.000đ/ống`.
+
+**Query kiểm tra trùng khung giờ (MongoDB)**:
+```js
+const conflict = await Booking.findOne({
+  courtId,
+  date,
+  status: { $in: ["PENDING", "CONFIRMED"] },
+  startTime: { $lt: endTime },
+  endTime: { $gt: startTime },
+});
+```
+
+---
+
+## 7. Hợp Đồng Ghép UI Giữa TV2 & TV3
+
+Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn đã tạo sẵn tại `frontend/components/booking/BookingWidget.tsx`:
+
+```tsx
+export interface BookingWidgetProps {
+  courtId: string;
+  courtName: string;
+  pricePerHour: number;
+  peakPricePerHour: number;
+  openTime: string;
+  closeTime: string;
+  status: "ACTIVE" | "MAINTENANCE";
+}
+```
+
+---
+
+## 8. Quy Trình Làm Việc GitHub (50% Điểm Đồ Án)
+
+1. **Không commit trực tiếp vào `main`** sau commit khởi tạo ban đầu.
+2. Luôn tạo nhánh mới từ `main`:
+   ```bash
+   git checkout main
+   git pull origin main
+   git checkout -b feature/tv1-auth-api
+   ```
+3. Commit message theo chuẩn Conventional Commits:
+   - `feat: add jwt login and register endpoints`
+   - `fix: prevent double booking on overlapping slots`
+   - `docs: add swagger specs for courts api`
+4. Mở **Pull Request** vào `main` và review chéo vòng tròn (**TV1 → TV2 → TV3 → TV1**) trước khi Merge.
