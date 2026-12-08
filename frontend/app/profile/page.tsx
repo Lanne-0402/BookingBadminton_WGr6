@@ -31,7 +31,6 @@ export default function ProfilePage() {
 
   const currentUser = me || storedUser;
 
-  // Form Tab 1: Thông tin cá nhân
   const profileForm = useForm<UpdateProfileInput>({
     resolver: zodResolver(updateProfileSchema),
     defaultValues: {
@@ -64,7 +63,6 @@ export default function ProfilePage() {
     },
   });
 
-  // Form Tab 2: Đổi mật khẩu
   const passwordForm = useForm<ChangePasswordInput>({
     resolver: zodResolver(changePasswordSchema),
     defaultValues: {
@@ -106,17 +104,17 @@ export default function ProfilePage() {
 
       <div className="mt-8 grid gap-6 lg:grid-cols-3">
         {/* Cột trái: Thẻ tóm tắt tài khoản */}
-        <aside className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <aside className="rounded-3xl border border-green-100 bg-white p-6 shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
           <div className="flex flex-col items-center text-center">
             {currentUser?.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={currentUser.avatar}
                 alt={currentUser.name}
-                className="h-20 w-20 rounded-full object-cover ring-4 ring-emerald-100 dark:ring-emerald-950"
+                className="h-20 w-20 rounded-full object-cover ring-4 ring-green-100 dark:ring-green-950"
               />
             ) : (
-              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-2xl font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-green-100 to-green-50 text-2xl font-bold text-green-700 ring-4 ring-green-50 dark:from-green-950 dark:to-green-900/50 dark:text-green-300 dark:ring-green-950/60">
                 {initials}
               </div>
             )}
@@ -124,23 +122,23 @@ export default function ProfilePage() {
             <h2 className="mt-4 text-lg font-bold">{currentUser?.name || "Đang tải..."}</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">{currentUser?.email}</p>
 
-            <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+            <span className="mt-2.5 inline-flex items-center gap-1 rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 dark:bg-green-950/80 dark:text-green-300">
               <Shield className="h-3.5 w-3.5" />
               {currentUser?.role === "ADMIN" ? "Quản trị viên (ADMIN)" : "Khách chơi (USER)"}
             </span>
           </div>
 
-          <div className="mt-6 space-y-2 border-t border-slate-100 pt-5 text-sm dark:border-slate-800">
+          <div className="mt-6 space-y-1.5 border-t border-green-100 pt-5 text-sm dark:border-green-950">
             <Link
               href="/my-bookings"
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition"
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-slate-700 hover:bg-green-50/70 hover:text-green-700 dark:text-slate-300 dark:hover:bg-green-950/50 dark:hover:text-green-300 transition"
             >
-              <CalendarCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <CalendarCheck className="h-4 w-4 text-green-600 dark:text-green-400" />
               Lịch đặt sân của tôi
             </Link>
             <Link
               href="/favorites"
-              className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 transition"
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-slate-700 hover:bg-green-50/70 hover:text-green-700 dark:text-slate-300 dark:hover:bg-green-950/50 dark:hover:text-green-300 transition"
             >
               <Heart className="h-4 w-4 text-rose-500" />
               Danh sách sân yêu thích
@@ -149,15 +147,15 @@ export default function ProfilePage() {
         </aside>
 
         {/* Cột phải: 2 Tab (Thông tin cá nhân & Đổi mật khẩu) */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:col-span-2">
-          <div className="flex gap-2 border-b border-slate-200 pb-4 dark:border-slate-800">
+        <section className="rounded-3xl border border-green-100 bg-white p-6 shadow-xs dark:border-green-950 dark:bg-[#0f1c15] lg:col-span-2">
+          <div className="flex gap-2 border-b border-green-100 pb-4 dark:border-green-950">
             <button
               type="button"
               onClick={() => setActiveTab("info")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
                 activeTab === "info"
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  ? "boobad-cta-gradient text-white shadow-sm shadow-green-500/20"
+                  : "text-slate-600 hover:bg-green-50/70 dark:text-slate-300 dark:hover:bg-green-950/50"
               }`}
             >
               <UserIcon className="h-4 w-4" />
@@ -166,10 +164,10 @@ export default function ProfilePage() {
             <button
               type="button"
               onClick={() => setActiveTab("password")}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
                 activeTab === "password"
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  ? "boobad-cta-gradient text-white shadow-sm shadow-green-500/20"
+                  : "text-slate-600 hover:bg-green-50/70 dark:text-slate-300 dark:hover:bg-green-950/50"
               }`}
             >
               <KeyRound className="h-4 w-4" />
@@ -193,7 +191,7 @@ export default function ProfilePage() {
                   type="email"
                   disabled
                   value={currentUser?.email || ""}
-                  className="mt-1.5 w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400"
+                  className="mt-1.5 w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-500 dark:border-green-950 dark:bg-[#08110c] dark:text-slate-400"
                 />
               </div>
 
@@ -205,7 +203,7 @@ export default function ProfilePage() {
                   id="profile-name"
                   type="text"
                   {...profileForm.register("name")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {profileForm.formState.errors.name && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -222,7 +220,7 @@ export default function ProfilePage() {
                   id="profile-phone"
                   type="tel"
                   {...profileForm.register("phone")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {profileForm.formState.errors.phone && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -240,7 +238,7 @@ export default function ProfilePage() {
                   type="url"
                   placeholder="https://..."
                   {...profileForm.register("avatar")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {profileForm.formState.errors.avatar && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -252,7 +250,7 @@ export default function ProfilePage() {
               <button
                 type="submit"
                 disabled={updateProfileMutation.isPending}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition"
+                className="boobad-cta-gradient inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-green-500/20 disabled:opacity-60 transition"
               >
                 {updateProfileMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Lưu thay đổi
@@ -276,7 +274,7 @@ export default function ProfilePage() {
                   type="password"
                   autoComplete="current-password"
                   {...passwordForm.register("currentPassword")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {passwordForm.formState.errors.currentPassword && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -298,7 +296,7 @@ export default function ProfilePage() {
                   autoComplete="new-password"
                   placeholder="Tối thiểu 6 ký tự, gồm chữ và số"
                   {...passwordForm.register("newPassword")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {passwordForm.formState.errors.newPassword && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -319,7 +317,7 @@ export default function ProfilePage() {
                   type="password"
                   autoComplete="new-password"
                   {...passwordForm.register("confirmNewPassword")}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-green-500 focus:ring-2 focus:ring-green-500/20 dark:border-green-900/70 dark:bg-[#08110c]"
                 />
                 {passwordForm.formState.errors.confirmNewPassword && (
                   <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
@@ -331,7 +329,7 @@ export default function ProfilePage() {
               <button
                 type="submit"
                 disabled={changePasswordMutation.isPending}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition"
+                className="boobad-cta-gradient inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-green-500/20 disabled:opacity-60 transition"
               >
                 {changePasswordMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                 Cập nhật mật khẩu
