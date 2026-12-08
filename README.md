@@ -151,6 +151,7 @@ Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của ph
 
 - **Base URL**: `http://localhost:5000/api`
 - **Authorization Header**: `Authorization: Bearer <accessToken>`
+- **Xử lý lỗi chuẩn (Express 5 + `AppError`)**: Trong `async` controller, chỉ cần `throw new AppError("Mô tả lỗi", 409)` — không cần bọc `try/catch` lặp lại.
 - **Payload `req.user`** *(sau middleware `authenticate`)*:
   ```js
   req.user = { id: "66f1...", email: "an.nguyen@ptit.edu.vn", role: "USER" };
@@ -184,12 +185,13 @@ Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của ph
 
 | Method | Endpoint | Quyền | Mô tả |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Đăng ký (`name`, `email`, `password`, `phone`) → `201` (trùng email → `409`) |
-| `POST` | `/api/auth/login` | Public | Đăng nhập (`email`, `password`) → trả `{ user, accessToken, refreshToken }` |
-| `POST` | `/api/auth/refresh` | Public | Cấp lại `accessToken` mới từ `refreshToken` hợp lệ |
+| `POST` | `/api/auth/register` | Public | Đăng ký (`name`, `email`, `password`, `phone` bắt buộc chuẩn VN) → `201` (trùng email → `409`, rate-limit) |
+| `POST` | `/api/auth/login` | Public | Đăng nhập (`email`, `password`) → trả `{ user, accessToken, refreshToken }` (rate-limit) |
+| `POST` | `/api/auth/refresh` | Public | Cấp lại cặp `accessToken` + `refreshToken` mới (Token Rotation + hash SHA-256 trong DB) |
 | `POST` | `/api/auth/logout` | User | Xóa `refreshToken` khỏi DB |
 | `GET` | `/api/auth/me` | User | Lấy thông tin tài khoản hiện tại |
-| `PUT` | `/api/auth/me` | User | Cập nhật `name`, `phone`, `avatar` |
+| `PUT` | `/api/auth/me` | User | Cập nhật `name`, `phone`, `avatar` (whitelist chống Mass Assignment) |
+| `PATCH` | `/api/auth/change-password` | User | Đổi mật khẩu (`currentPassword`, `newPassword`) & xoay vòng token mới |
 
 ### Nhóm B: Cơ sở & Sân cầu lông (`/api/facilities`, `/api/courts`) — *TV2*
 
