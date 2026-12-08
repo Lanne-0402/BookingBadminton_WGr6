@@ -140,6 +140,41 @@ const validateCancelBody = [
   handleValidation,
 ];
 
+const validateAdminBookingsQuery = [
+  query("q").optional().isString().trim().isLength({ max: 100 }).withMessage("Từ khóa tìm kiếm tối đa 100 ký tự"),
+  query("status")
+    .optional({ values: "falsy" })
+    .isIn([...BOOKING_STATUSES])
+    .withMessage("Trạng thái lọc không hợp lệ"),
+  query("date")
+    .optional({ values: "falsy" })
+    .isString()
+    .custom((val) => isValidCalendarDate(val))
+    .withMessage("Ngày lọc phải đúng định dạng YYYY-MM-DD hợp lệ"),
+  query("facilityId")
+    .optional({ values: "falsy" })
+    .isMongoId()
+    .withMessage("facilityId không hợp lệ"),
+  query("page").optional().isInt({ min: 1 }).withMessage("page phải >= 1").toInt(),
+  query("limit").optional().isInt({ min: 1, max: 50 }).withMessage("limit phải từ 1 đến 50").toInt(),
+  handleValidation,
+];
+
+const validateAdminUpdateStatusBody = [
+  param("id").isMongoId().withMessage("ID đơn đặt không hợp lệ"),
+  body("status")
+    .isString()
+    .isIn([...BOOKING_STATUSES])
+    .withMessage("Trạng thái đích không hợp lệ"),
+  body("cancelReason")
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ max: 300 })
+    .withMessage("Lý do hủy tối đa 300 ký tự"),
+  handleValidation,
+];
+
 module.exports = {
   validateSlotsQuery,
   validateQuoteBody,
@@ -149,4 +184,6 @@ module.exports = {
   validateMyBookingsQuery,
   validateBookingIdParam,
   validateCancelBody,
+  validateAdminBookingsQuery,
+  validateAdminUpdateStatusBody,
 };

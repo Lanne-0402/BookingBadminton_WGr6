@@ -17,6 +17,7 @@ const {
 const {
   ACTIVE_SLOT_STATUSES,
   isTerminalStatus,
+  validFromStatusesFor,
 } = require("../utils/bookingStateMachine");
 const { logEvent } = require("../utils/logger");
 const { slotHoldService } = require("./slotHoldService");
@@ -483,6 +484,107 @@ const createBookingService = (options = {}) => {
     return updated;
   };
 
+  /**
+   * GET /api/admin/bookings
+   * @param {{
+   *   q?: string,
+   *   status?: string,
+   *   date?: string,
+   *   facilityId?: string,
+   *   page?: number,
+   *   limit?: number
+   * }} params
+   */
+  const getAdminBookings = async ({ q, status, date, facilityId, page = 1, limit = 10 }) => {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    /** @type {Record<string, unknown>} */
+    const filter = {};
+
+    if (status) filter.status = status;
+    if (date) filter.date = date;
+    if (facilityId) filter.facilityId = facilityId;
+
+    if (q && q.trim()) {
+      const escaped = q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
+      filter.$or = [
+        { bookingCode: regex },
+        { customerName: regex },
+        { customerPhone: regex },
+      ];
+    }
+
+    const [data, total] = await Promise.all([
+      Booking.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit)
+        .populate("courtId", "name slug surfaceType pricePerHour peakPricePerHour")
+        .populate("facilityId", "name slug district address")
+        .populate("userId", "name email phone")
+        .lean(),
+      Booking.countDocuments(filter),
+    ]);
+
+    return {
+      data,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.ceil(total / safeLimit),
+      },
+    };
+  };
+
+  /**
+   * PATCH /api/admin/bookings/:id/status
+   * @param {{ bookingId: string, status: string, cancelReason?: string, adminId: string }} params
+   */
+  const updateBookingStatus = async ({ bookingId, status, cancelReason, adminId }) => {
+    const allowedFrom = validFromStatusesFor(status);
+    if (allowedFrom.length === 0) {
+      const exists = await Booking.exists({ _id: bookingId });
+      if (!exists) {
+        throw httpError(404, "Không tìm thấy đơn đặt sân");
+      }
+      throw httpError(409, `Không thể chuyển trạng thái đơn sang ${status}`);
+    }
+
+    /** @type {Record<string, unknown>} */
+    const updateFields = { status };
+    if (status === "CANCELLED" && typeof cancelReason === "string") {
+      updateFields.cancelReason = cancelReason;
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      { _id: bookingId, status: { $in: allowedFrom } },
+      { $set: updateFields },
+      { new: true }
+    )
+      .populate("courtId", "name slug surfaceType")
+      .populate("facilityId", "name slug district")
+      .populate("userId", "name email phone");
+
+    if (!updated) {
+      const exists = await Booking.exists({ _id: bookingId });
+      if (!exists) {
+        throw httpError(404, "Không tìm thấy đơn đặt sân");
+      }
+      throw httpError(409, `Chuyển trạng thái sang ${status} không hợp lệ từ trạng thái hiện tại`);
+    }
+
+    logEvent("info", "booking.status_updated", {
+      bookingId: updated._id.toString(),
+      bookingCode: updated.bookingCode,
+      nextStatus: status,
+      adminId,
+    });
+
+    return updated;
+  };
+
   return {
     getAvailableSlots,
     getBookingQuote,
@@ -492,6 +594,8 @@ const createBookingService = (options = {}) => {
     getMyBookings,
     getBookingById,
     cancelBooking,
+    getAdminBookings,
+    updateBookingStatus,
   };
 };
 
