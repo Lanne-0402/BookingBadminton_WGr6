@@ -1,4 +1,8 @@
+// @ts-check
 const mongoose = require("mongoose");
+const Counter = require("./Counter");
+const { expandSlots, parseHour } = require("../utils/priceHelper");
+const { ACTIVE_SLOT_STATUSES } = require("../utils/bookingStateMachine");
 
 const ExtrasSchema = new mongoose.Schema(
   {
@@ -60,6 +64,10 @@ const BookingSchema = new mongoose.Schema(
       required: true,
       min: 1,
     },
+    slots: {
+      type: [String],
+      required: true,
+    },
     extras: {
       type: ExtrasSchema,
       default: () => ({}),
@@ -100,16 +108,35 @@ const BookingSchema = new mongoose.Schema(
   }
 );
 
+BookingSchema.pre("validate", function () {
+  if (this.startTime && this.endTime && parseHour(this.endTime) > parseHour(this.startTime)) {
+    this.slots = expandSlots(this.startTime, this.endTime);
+  }
+});
+
 BookingSchema.pre("save", async function () {
   if (!this.bookingCode) {
     const dateKey = this.date.replace(/-/g, "");
-    const count = await mongoose.model("Booking").countDocuments({ date: this.date });
-    this.bookingCode = `BDM-${dateKey}-${String(count + 1).padStart(4, "0")}`;
+    const counter = await Counter.findByIdAndUpdate(
+      dateKey,
+      { $inc: { seq: 1 } },
+      { upsert: true, new: true }
+    );
+    const seq = counter ? counter.seq : 1;
+    this.bookingCode = `BDM-${dateKey}-${String(seq).padStart(4, "0")}`;
   }
 });
 
 BookingSchema.index({ courtId: 1, date: 1, status: 1 });
 BookingSchema.index({ userId: 1, createdAt: -1 });
 BookingSchema.index({ status: 1, date: -1 });
+BookingSchema.index(
+  { courtId: 1, date: 1, slots: 1 },
+  {
+    unique: true,
+    name: "uniq_active_court_date_slot",
+    partialFilterExpression: { status: { $in: [...ACTIVE_SLOT_STATUSES] } },
+  }
+);
 
 module.exports = mongoose.model("Booking", BookingSchema);
