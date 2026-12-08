@@ -34,7 +34,7 @@ const options = {
       },
     },
   },
-  apis: ["./src/routes/*.js"],
+  apis: ["./src/routes/*.js", "./src/swagger/catalogWrites.yaml"],
 };
 
 module.exports = swaggerJsdoc(options);
