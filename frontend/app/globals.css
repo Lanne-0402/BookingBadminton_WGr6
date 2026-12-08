@@ -1,8 +1,16 @@
 @import "tailwindcss";
 
+/* Kích hoạt dark:* theo class .dark trên thẻ <html> (chuẩn Tailwind CSS v4) */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fafdfb;
+  --foreground: #0f172a;
+}
+
+.dark {
+  --background: #08110c;
+  --foreground: #f1f5f9;
 }
 
 @theme inline {
@@ -12,15 +20,32 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+/* Dải chuyển màu thương hiệu BooBad: Xanh lá tươi sáng -> Pastel dịu mắt */
+.boobad-hero-gradient {
+  background:
+    radial-gradient(circle at 8% 12%, rgba(34, 197, 94, 0.28), transparent 46%),
+    radial-gradient(circle at 92% 85%, rgba(134, 239, 172, 0.28), transparent 44%),
+    linear-gradient(135deg, #bbf7d0 0%, #dcfce7 38%, #f0fdf4 72%, #ffffff 100%);
+}
+
+.dark .boobad-hero-gradient {
+  background:
+    radial-gradient(circle at 8% 12%, rgba(34, 197, 94, 0.22), transparent 46%),
+    radial-gradient(circle at 92% 85%, rgba(74, 222, 128, 0.12), transparent 44%),
+    linear-gradient(135deg, #0d2417 0%, #0b1b12 50%, #09130d 100%);
+}
+
+.boobad-cta-gradient {
+  background: linear-gradient(135deg, #16a34a 0%, #22c55e 100%);
+}
+
+.boobad-cta-gradient:hover {
+  background: linear-gradient(135deg, #15803d 0%, #16a34a 100%);
 }

@@ -11,6 +11,16 @@ export interface User {
   avatar?: string;
   role: UserRole;
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface AuthPayload extends AuthTokens {
+  user: User;
 }
 
 export interface Facility {
@@ -39,6 +49,22 @@ export interface Court {
   images: string[];
   status: CourtStatus;
   isActive: boolean;
+}
+
+/**
+ * Snapshot tóm tắt của sân lưu trong Zustand useFavoriteStore.
+ * TV2 chỉ cần truyền đối tượng này vào <FavoriteButton court={...} />.
+ */
+export interface FavoriteCourt {
+  _id: string;
+  slug: string;
+  name: string;
+  facilityName: string;
+  district: string;
+  surfaceType: SurfaceType;
+  pricePerHour: number;
+  peakPricePerHour: number;
+  image?: string;
 }
 
 export interface TimeSlot {
@@ -92,6 +118,17 @@ export interface ApiResponse<T> {
   success: boolean;
   message?: string;
   data: T;
+}
+
+export interface ApiFieldError {
+  field: string;
+  message: string;
+}
+
+export interface ApiErrorBody {
+  success: false;
+  message: string;
+  errors?: ApiFieldError[];
 }
 
 export interface PaginatedResponse<T> {
