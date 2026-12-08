@@ -241,9 +241,11 @@ const conflict = await Booking.findOne({
 
 ---
 
-## 7. Hợp Đồng Ghép UI Giữa TV2 & TV3
+## 7. Hợp Đồng Ghép UI Giữa Các Thành Viên
 
-Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn đã tạo sẵn tại `frontend/components/booking/BookingWidget.tsx`:
+1. **TV1 → TV2 (`FavoriteButton`)**: TV2 chỉ cần import `FavoriteButton` từ `@/components/courts/FavoriteButton` và truyền `court` (`FavoriteCourt`) vào thẻ sân hoặc trang chi tiết `/courts/[slug]` — nút tim sẽ tự đồng bộ Zustand `useFavoriteStore` và badge trên Navbar.
+2. **Bảo vệ route Next.js 16 (`frontend/proxy.ts`)**: TV1 đã cấu hình `proxy.ts` (thay thế `middleware.ts` từ Next.js 16) chặn tự động `/my-bookings`, `/profile` và `/admin/*`, kết hợp `AdminLayout` và Axios auto-refresh token tại `frontend/lib/api.ts`.
+3. **TV2 ↔ TV3 (`BookingWidget`)**: Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn đã tạo sẵn tại `frontend/components/booking/BookingWidget.tsx`:
 
 ```tsx
 export interface BookingWidgetProps {
