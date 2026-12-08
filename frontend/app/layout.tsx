@@ -18,14 +18,13 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "ShuttleBook — Đặt lịch Sân Cầu Lông Trực Tuyến",
-    template: "%s | ShuttleBook",
+    default: "BooBad — Đặt lịch Sân Cầu Lông Trực Tuyến",
+    template: "%s | BooBad",
   },
   description:
-    "Nền tảng tìm kiếm và đặt lịch sân cầu lông trực tuyến nhanh chóng, minh bạch giá giờ thường và giờ cao điểm.",
+    "BooBad giúp bạn tìm kiếm cụm sân cầu lông, xem khung giờ trống theo thời gian thực và đặt lịch nhanh chóng với bảng giá minh bạch.",
 };
 
-// Script nhỏ chạy trước khi React hydrate giúp chống nháy trắng (FOUC) khi reload ở chế độ Dark Mode
 const themeInitScript = `
   try {
     var raw = localStorage.getItem('badminton-theme-storage');
@@ -52,7 +51,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-full flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <body className="min-h-full flex flex-col bg-[#fafdfb] text-slate-900 dark:bg-[#08110c] dark:text-slate-100">
         <QueryProvider>
           <ThemeProvider>
             <Navbar />
