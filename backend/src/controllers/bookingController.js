@@ -2,15 +2,6 @@
 const { bookingService } = require("../services/bookingService");
 
 /**
- * @param {string} name
- */
-const notImplemented = (name) => (_req, res) =>
-  res.status(501).json({
-    success: false,
-    message: `Endpoint ${name} chưa được hiện thực (TV3 đang phát triển)`,
-  });
-
-/**
  * @param {any} req
  * @param {any} res
  * @param {any} next
@@ -182,6 +173,50 @@ const cancelBooking = async (req, res, next) => {
   }
 };
 
+/**
+ * @param {any} req
+ * @param {any} res
+ * @param {any} next
+ */
+const getAdminBookings = async (req, res, next) => {
+  try {
+    const result = await bookingService.getAdminBookings({
+      q: req.query.q ? String(req.query.q) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      date: req.query.date ? String(req.query.date) : undefined,
+      facilityId: req.query.facilityId ? String(req.query.facilityId) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 10,
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * @param {any} req
+ * @param {any} res
+ * @param {any} next
+ */
+const updateBookingStatus = async (req, res, next) => {
+  try {
+    const data = await bookingService.updateBookingStatus({
+      bookingId: req.params.id,
+      status: req.body.status,
+      cancelReason: req.body.cancelReason,
+      adminId: req.user.id,
+    });
+    return res.json({
+      success: true,
+      message: "Cập nhật trạng thái đơn thành công",
+      data,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
 module.exports = {
   getAvailableSlots,
   getBookingQuote,
@@ -191,6 +226,6 @@ module.exports = {
   getMyBookings,
   getBookingById,
   cancelBooking,
-  getAdminBookings: notImplemented("GET /api/admin/bookings"),
-  updateBookingStatus: notImplemented("PATCH /api/admin/bookings/:id/status"),
+  getAdminBookings,
+  updateBookingStatus,
 };

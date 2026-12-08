@@ -10,6 +10,8 @@ const {
   validateMyBookingsQuery,
   validateBookingIdParam,
   validateCancelBody,
+  validateAdminBookingsQuery,
+  validateAdminUpdateStatusBody,
 } = require("../validators/bookingValidator");
 
 /**
@@ -223,11 +225,80 @@ router.patch("/:id/cancel", authenticate, validateCancelBody, bookingController.
 
 // Admin Booking Management
 const adminBookingRouter = require("express").Router();
-adminBookingRouter.get("/", authenticate, authorize("ADMIN"), bookingController.getAdminBookings);
+
+/**
+ * @swagger
+ * /api/admin/bookings:
+ *   get:
+ *     summary: Admin xem và lọc toàn bộ đơn đặt sân
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: q
+ *         schema: { type: string }
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, enum: [PENDING, CONFIRMED, COMPLETED, CANCELLED] }
+ *       - in: query
+ *         name: date
+ *         schema: { type: string, example: "2026-12-20" }
+ *       - in: query
+ *         name: facilityId
+ *         schema: { type: string }
+ *       - in: query
+ *         name: page
+ *         schema: { type: integer, default: 1 }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, default: 10 }
+ *     responses:
+ *       200:
+ *         description: Danh sách toàn bộ đơn đặt có phân trang
+ */
+adminBookingRouter.get(
+  "/",
+  authenticate,
+  authorize("ADMIN"),
+  validateAdminBookingsQuery,
+  bookingController.getAdminBookings
+);
+
+/**
+ * @swagger
+ * /api/admin/bookings/{id}/status:
+ *   patch:
+ *     summary: Admin duyệt hoặc chuyển trạng thái đơn theo state machine chặt
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [status]
+ *             properties:
+ *               status: { type: string, enum: [CONFIRMED, COMPLETED, CANCELLED] }
+ *               cancelReason: { type: string, maxLength: 300 }
+ *     responses:
+ *       200:
+ *         description: Cập nhật trạng thái thành công
+ *       409:
+ *         description: Chuyển trạng thái không hợp lệ hoặc đơn đã kết thúc
+ */
 adminBookingRouter.patch(
   "/:id/status",
   authenticate,
   authorize("ADMIN"),
+  validateAdminUpdateStatusBody,
   bookingController.updateBookingStatus
 );
 
