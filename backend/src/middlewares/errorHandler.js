@@ -1,5 +1,15 @@
 const errorHandler = (err, req, res, next) => {
-  console.error(`[${new Date().toISOString()}] ERROR:`, err);
+  if (process.env.NODE_ENV !== "test") {
+    console.error(`[${new Date().toISOString()}] ERROR:`, err);
+  }
+
+  // JSON body sai cú pháp (SyntaxError từ express.json)
+  if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
+    return res.status(400).json({
+      success: false,
+      message: "Dữ liệu JSON gửi lên không đúng định dạng",
+    });
+  }
 
   // Mongoose duplicate key error (VD: trùng email, slug, bookingCode)
   if (err.code === 11000) {
@@ -31,7 +41,18 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
-  const statusCode = err.status || err.statusCode || 500;
+  // Lỗi JWT phát sinh ngoài middleware authenticate (VD: /api/auth/refresh)
+  if (err.name === "JsonWebTokenError" || err.name === "TokenExpiredError") {
+    return res.status(401).json({
+      success: false,
+      message:
+        err.name === "TokenExpiredError"
+          ? "Token đã hết hạn, vui lòng đăng nhập lại"
+          : "Token không hợp lệ",
+    });
+  }
+
+  const statusCode = err.statusCode || err.status || 500;
   return res.status(statusCode).json({
     success: false,
     message: err.message || "Lỗi hệ thống",
