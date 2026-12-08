@@ -1,7 +1,7 @@
 require("dotenv").config();
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
-const connectDB = require("./config/db");
+const { connectDB, disconnectDB } = require("./config/db");
 const User = require("./models/User");
 const Facility = require("./models/Facility");
 const Court = require("./models/Court");
@@ -178,7 +178,7 @@ const seed = async () => {
     console.error("Seed lỗi:", error);
     process.exitCode = 1;
   } finally {
-    await mongoose.disconnect();
+    await disconnectDB();
   }
 };
 
