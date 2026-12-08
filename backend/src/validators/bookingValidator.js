@@ -2,6 +2,9 @@
 const { body, param, query } = require("express-validator");
 const { handleValidation } = require("../middlewares/validate");
 const { isValidCalendarDate, isValidHourTime } = require("../utils/timeHelper");
+const { BOOKING_STATUSES } = require("../utils/bookingStateMachine");
+
+const VN_PHONE_RE = /^(0|\+84)(3|5|7|8|9)\d{8}$/;
 
 const validateSlotsQuery = [
   param("courtId").isMongoId().withMessage("courtId không hợp lệ"),
@@ -62,9 +65,88 @@ const validateHoldIdParam = [
   handleValidation,
 ];
 
+const validateCreateBookingBody = [
+  body("courtId").isMongoId().withMessage("courtId không hợp lệ"),
+  body("date")
+    .isString()
+    .custom((val) => isValidCalendarDate(val))
+    .withMessage("Ngày phải đúng định dạng YYYY-MM-DD hợp lệ"),
+  body("startTime")
+    .isString()
+    .custom((val) => isValidHourTime(val))
+    .withMessage("Giờ bắt đầu phải có định dạng HH:00"),
+  body("endTime")
+    .isString()
+    .custom((val) => isValidHourTime(val, { allow24: true }))
+    .withMessage("Giờ kết thúc phải có định dạng HH:00"),
+  body("customerName")
+    .isString()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage("Tên người đặt phải từ 2 đến 100 ký tự"),
+  body("customerPhone")
+    .isString()
+    .trim()
+    .matches(VN_PHONE_RE)
+    .withMessage("Số điện thoại VN không hợp lệ"),
+  body("racketCount")
+    .optional()
+    .isInt({ min: 0, max: 10 })
+    .withMessage("Số lượng vợt thuê phải từ 0 đến 10")
+    .toInt(),
+  body("shuttlecockTubes")
+    .optional()
+    .isInt({ min: 0, max: 10 })
+    .withMessage("Số ống cầu phải từ 0 đến 10")
+    .toInt(),
+  body("note")
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ max: 300 })
+    .withMessage("Ghi chú tối đa 300 ký tự"),
+  body("holdId")
+    .optional({ values: "falsy" })
+    .isString()
+    .trim()
+    .notEmpty()
+    .withMessage("holdId không hợp lệ"),
+  handleValidation,
+];
+
+const validateMyBookingsQuery = [
+  query("status")
+    .optional({ values: "falsy" })
+    .isIn([...BOOKING_STATUSES])
+    .withMessage("Trạng thái lọc không hợp lệ"),
+  query("page").optional().isInt({ min: 1 }).withMessage("page phải >= 1").toInt(),
+  query("limit").optional().isInt({ min: 1, max: 50 }).withMessage("limit phải từ 1 đến 50").toInt(),
+  handleValidation,
+];
+
+const validateBookingIdParam = [
+  param("id").isMongoId().withMessage("ID đơn đặt không hợp lệ"),
+  handleValidation,
+];
+
+const validateCancelBody = [
+  param("id").isMongoId().withMessage("ID đơn đặt không hợp lệ"),
+  body("cancelReason")
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ max: 300 })
+    .withMessage("Lý do hủy tối đa 300 ký tự"),
+  handleValidation,
+];
+
 module.exports = {
   validateSlotsQuery,
   validateQuoteBody,
   validateHoldBody,
   validateHoldIdParam,
+  validateCreateBookingBody,
+  validateMyBookingsQuery,
+  validateBookingIdParam,
+  validateCancelBody,
 };
