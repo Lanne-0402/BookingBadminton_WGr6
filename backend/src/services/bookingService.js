@@ -1,4 +1,5 @@
 // @ts-check
+const assert = require("assert");
 const Court = require("../models/Court");
 const Booking = require("../models/Booking");
 const {
@@ -11,8 +12,13 @@ const {
   MAX_BOOKING_HOURS,
   isPastSlot,
   isWithinAdvanceWindow,
+  canCancelBooking,
 } = require("../utils/timeHelper");
-const { ACTIVE_SLOT_STATUSES } = require("../utils/bookingStateMachine");
+const {
+  ACTIVE_SLOT_STATUSES,
+  isTerminalStatus,
+} = require("../utils/bookingStateMachine");
+const { logEvent } = require("../utils/logger");
 const { slotHoldService } = require("./slotHoldService");
 
 /**
@@ -240,11 +246,252 @@ const createBookingService = (options = {}) => {
     return { holdId, released: true };
   };
 
+  /**
+   * POST /api/bookings
+   * @param {{
+   *   userId: string,
+   *   courtId: string,
+   *   date: string,
+   *   startTime: string,
+   *   endTime: string,
+   *   customerName: string,
+   *   customerPhone: string,
+   *   racketCount?: number,
+   *   shuttlecockTubes?: number,
+   *   note?: string,
+   *   holdId?: string
+   * }} params
+   */
+  const createBooking = async ({
+    userId,
+    courtId,
+    date,
+    startTime,
+    endTime,
+    customerName,
+    customerPhone,
+    racketCount = 0,
+    shuttlecockTubes = 0,
+    note = "",
+    holdId,
+  }) =>
+    holds.withCourtDateLock(courtId, date, async () => {
+      const { court, facility } = await loadActiveCourtWithFacility(courtId);
+      if (court.status !== "ACTIVE") {
+        throw httpError(409, "Sân hiện đang bảo trì, không thể đặt lịch");
+      }
+
+      const { slots } = validateOperatingHours({
+        startTime,
+        endTime,
+        openTime: facility.openTime,
+        closeTime: facility.closeTime,
+      });
+
+      const nowMs = getNow();
+      if (isPastSlot(date, startTime, nowMs)) {
+        throw httpError(400, "Không thể đặt sân cho khung giờ đã qua");
+      }
+      if (!isWithinAdvanceWindow(date, nowMs)) {
+        throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
+      }
+
+      await holds.assertCanBookSlots({
+        userId,
+        courtId: court._id.toString(),
+        date,
+        startTime,
+        endTime,
+        slots,
+        holdId,
+      });
+
+      const conflict = await Booking.findOne({
+        courtId: court._id,
+        date,
+        status: { $in: [...ACTIVE_SLOT_STATUSES] },
+        slots: { $in: slots },
+      })
+        .select("_id")
+        .lean();
+
+      if (conflict) {
+        logEvent("info", "booking.conflict", { courtId, date, slots, userId });
+        throw httpError(409, "Khung giờ đã có người đặt");
+      }
+
+      const quote = calculateBookingQuote({
+        pricePerHour: court.pricePerHour,
+        peakPricePerHour: court.peakPricePerHour,
+        startTime,
+        endTime,
+        racketCount,
+        shuttlecockTubes,
+      });
+
+      assert(quote.totalPrice >= 0, "Invariant violated: totalPrice < 0");
+      assert(quote.discountAmount <= quote.courtPrice, "Invariant violated: discount > courtPrice");
+      assert(slots.length === quote.durationHours, "Invariant violated: slots length mismatch");
+
+      let booking;
+      try {
+        booking = await Booking.create({
+          userId,
+          courtId: court._id,
+          facilityId: facility._id,
+          customerName,
+          customerPhone,
+          date,
+          startTime,
+          endTime,
+          durationHours: quote.durationHours,
+          slots,
+          extras: {
+            racketCount,
+            shuttlecockTubes,
+            extrasTotal: quote.extrasTotal,
+          },
+          courtPrice: quote.courtPrice,
+          discountAmount: quote.discountAmount,
+          totalPrice: quote.totalPrice,
+          status: "PENDING",
+          note,
+        });
+      } catch (err) {
+        const mongoErr = /** @type {{ code?: number, keyPattern?: Record<string, unknown> }} */ (err);
+        if (mongoErr && mongoErr.code === 11000 && mongoErr.keyPattern?.slots) {
+          logEvent("info", "booking.conflict", { courtId, date, slots, userId, layer: "db_index" });
+          throw httpError(409, "Khung giờ đã có người đặt");
+        }
+        throw err;
+      }
+
+      await holds.consumeUserHoldAfterBooking({
+        userId,
+        courtId: court._id.toString(),
+        date,
+        slots,
+        holdId,
+      });
+
+      logEvent("info", "booking.created", {
+        bookingId: booking._id.toString(),
+        bookingCode: booking.bookingCode,
+        courtId: court._id.toString(),
+        date,
+        slots,
+        totalPrice: booking.totalPrice,
+        userId,
+      });
+
+      return booking;
+    });
+
+  /**
+   * GET /api/bookings/me
+   * @param {{ userId: string, status?: string, page?: number, limit?: number }} params
+   */
+  const getMyBookings = async ({ userId, status, page = 1, limit = 10 }) => {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(50, Math.max(1, limit));
+    /** @type {Record<string, unknown>} */
+    const filter = { userId };
+    if (status) {
+      filter.status = status;
+    }
+
+    const [data, total] = await Promise.all([
+      Booking.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit)
+        .populate("courtId", "name slug surfaceType images pricePerHour peakPricePerHour")
+        .populate("facilityId", "name slug district address openTime closeTime")
+        .lean(),
+      Booking.countDocuments(filter),
+    ]);
+
+    return {
+      data,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: Math.ceil(total / safeLimit),
+      },
+    };
+  };
+
+  /**
+   * GET /api/bookings/:id
+   * @param {{ bookingId: string, userId: string, role: string }} params
+   */
+  const getBookingById = async ({ bookingId, userId, role }) => {
+    const booking = await Booking.findById(bookingId)
+      .populate("courtId", "name slug surfaceType images pricePerHour peakPricePerHour")
+      .populate("facilityId", "name slug district address openTime closeTime")
+      .populate("userId", "name email phone");
+
+    if (!booking) {
+      throw httpError(404, "Không tìm thấy đơn đặt sân");
+    }
+
+    const ownerObj = /** @type {any} */ (booking.userId);
+    const ownerId = ownerObj && ownerObj._id ? ownerObj._id.toString() : String(booking.userId);
+    if (role !== "ADMIN" && ownerId !== userId) {
+      throw httpError(403, "Bạn không có quyền xem đơn đặt sân này");
+    }
+
+    return booking;
+  };
+
+  /**
+   * PATCH /api/bookings/:id/cancel
+   * @param {{ bookingId: string, userId: string, cancelReason?: string }} params
+   */
+  const cancelBooking = async ({ bookingId, userId, cancelReason = "" }) => {
+    const existing = await Booking.findById(bookingId).lean();
+    if (!existing) {
+      throw httpError(404, "Không tìm thấy đơn đặt sân");
+    }
+    if (existing.userId.toString() !== userId) {
+      throw httpError(403, "Bạn không có quyền hủy đơn đặt sân này");
+    }
+    if (isTerminalStatus(existing.status)) {
+      throw httpError(409, "Đơn đặt sân đã hoàn thành hoặc đã bị hủy trước đó");
+    }
+    if (!canCancelBooking(existing.date, existing.startTime, getNow())) {
+      throw httpError(409, "Chỉ được hủy lịch trước giờ chơi tối thiểu 2 tiếng");
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      { _id: bookingId, userId, status: { $in: ["PENDING", "CONFIRMED"] } },
+      { $set: { status: "CANCELLED", cancelReason } },
+      { new: true }
+    );
+
+    if (!updated) {
+      throw httpError(409, "Trạng thái đơn đã thay đổi, không thể hủy");
+    }
+
+    logEvent("info", "booking.cancelled", {
+      bookingId: updated._id.toString(),
+      bookingCode: updated.bookingCode,
+      userId,
+    });
+
+    return updated;
+  };
+
   return {
     getAvailableSlots,
     getBookingQuote,
     createSlotHold,
     releaseSlotHold,
+    createBooking,
+    getMyBookings,
+    getBookingById,
+    cancelBooking,
   };
 };
 

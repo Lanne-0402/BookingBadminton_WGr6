@@ -6,6 +6,10 @@ const {
   validateQuoteBody,
   validateHoldBody,
   validateHoldIdParam,
+  validateCreateBookingBody,
+  validateMyBookingsQuery,
+  validateBookingIdParam,
+  validateCancelBody,
 } = require("../validators/bookingValidator");
 
 /**
@@ -102,10 +106,120 @@ router.delete(
   bookingController.releaseSlotHold
 );
 
-router.post("/", authenticate, bookingController.createBooking);
-router.get("/me", authenticate, bookingController.getMyBookings);
-router.get("/:id", authenticate, bookingController.getBookingById);
-router.patch("/:id/cancel", authenticate, bookingController.cancelBooking);
+/**
+ * @swagger
+ * /api/bookings:
+ *   post:
+ *     summary: Tạo đơn đặt sân (chống trùng giờ 409, tự tính lại giá trên server)
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [courtId, date, startTime, endTime, customerName, customerPhone]
+ *             properties:
+ *               courtId: { type: string }
+ *               date: { type: string, example: "2026-12-20" }
+ *               startTime: { type: string, example: "17:00" }
+ *               endTime: { type: string, example: "19:00" }
+ *               customerName: { type: string, example: "Nguyễn Văn An" }
+ *               customerPhone: { type: string, example: "0912345678" }
+ *               racketCount: { type: integer, minimum: 0, maximum: 10 }
+ *               shuttlecockTubes: { type: integer, minimum: 0, maximum: 10 }
+ *               note: { type: string, maxLength: 300 }
+ *               holdId: { type: string }
+ *     responses:
+ *       201:
+ *         description: Tạo đơn đặt sân thành công
+ *       400:
+ *         description: Quá khứ hoặc vượt giới hạn đặt
+ *       409:
+ *         description: Trùng khung giờ, sân bảo trì hoặc hold hết hạn
+ *       422:
+ *         description: Dữ liệu không hợp lệ
+ */
+router.post("/", authenticate, validateCreateBookingBody, bookingController.createBooking);
+
+/**
+ * @swagger
+ * /api/bookings/me:
+ *   get:
+ *     summary: Lấy danh sách lịch sử đặt sân của người dùng hiện tại
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, enum: [PENDING, CONFIRMED, COMPLETED, CANCELLED] }
+ *       - in: query
+ *         name: page
+ *         schema: { type: integer, default: 1 }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, default: 10 }
+ *     responses:
+ *       200:
+ *         description: Danh sách đơn đặt có phân trang
+ */
+router.get("/me", authenticate, validateMyBookingsQuery, bookingController.getMyBookings);
+
+/**
+ * @swagger
+ * /api/bookings/{id}:
+ *   get:
+ *     summary: Xem chi tiết đơn đặt sân (chủ đơn hoặc Admin)
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Chi tiết đơn đặt sân
+ *       403:
+ *         description: Không có quyền xem đơn của người khác
+ *       404:
+ *         description: Không tìm thấy đơn đặt sân
+ */
+router.get("/:id", authenticate, validateBookingIdParam, bookingController.getBookingById);
+
+/**
+ * @swagger
+ * /api/bookings/{id}/cancel:
+ *   patch:
+ *     summary: Người dùng hủy đơn đặt sân (chặn 409 nếu còn < 2 tiếng hoặc đã kết thúc)
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               cancelReason: { type: string, maxLength: 300 }
+ *     responses:
+ *       200:
+ *         description: Hủy đơn thành công
+ *       403:
+ *         description: Không phải chủ đơn
+ *       409:
+ *         description: Quá hạn hủy (< 2 tiếng) hoặc trạng thái đã kết thúc
+ */
+router.patch("/:id/cancel", authenticate, validateCancelBody, bookingController.cancelBooking);
 
 // Admin Booking Management
 const adminBookingRouter = require("express").Router();
