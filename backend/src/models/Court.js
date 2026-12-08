@@ -13,6 +13,7 @@ const CourtSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
+      match: [/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug chỉ gồm chữ, số và dấu gạch nối"],
     },
     facilityId: {
       type: mongoose.Schema.Types.ObjectId,

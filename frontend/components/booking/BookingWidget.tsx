@@ -1,6 +1,7 @@
 "use client";
 
 import type { CourtStatus } from "@/types";
+import { courtStatusLabels, formatCourtPrice } from "@/lib/court-search";
 
 export interface BookingWidgetProps {
   courtId: string;
@@ -27,27 +28,28 @@ export default function BookingWidget({
 }: BookingWidgetProps) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h2 className="text-lg font-bold text-slate-900">Đặt lịch: {courtName}</h2>
+      <h2 aria-label={"Đặt lịch sân " + courtName} className="text-lg font-bold text-slate-900">Đặt lịch sân</h2>
       <p className="mt-1 text-sm text-slate-500">
         Giờ mở cửa: {openTime} – {closeTime} · Trạng thái:{" "}
-        <span className="font-semibold text-emerald-600">{status}</span>
+        <span className={status === "MAINTENANCE" ? "font-semibold text-amber-800" : "font-semibold text-emerald-700"}>
+          {courtStatusLabels[status]}
+        </span>
       </p>
       <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-sm">
         <div>
           <p className="text-slate-500">Giờ thường</p>
-          <p className="font-semibold text-slate-900">{pricePerHour.toLocaleString("vi-VN")}đ/giờ</p>
+          <p className="font-semibold text-slate-900">{formatCourtPrice(pricePerHour)}/giờ</p>
         </div>
         <div>
           <p className="text-slate-500">Giờ cao điểm (17h–21h)</p>
           <p className="font-semibold text-amber-600">
-            {peakPricePerHour.toLocaleString("vi-VN")}đ/giờ
+            {formatCourtPrice(peakPricePerHour)}/giờ
           </p>
         </div>
       </div>
-      <div className="mt-4 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 p-4 text-sm text-emerald-800">
-        Component <code>BookingWidget</code> đang chờ <strong>TV3</strong> hiện thực trên nhánh{" "}
-        <code>feature/tv3-booking-ui</code>.
-      </div>
+      <p className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
+        {status === "MAINTENANCE" ? "Sân đang bảo trì." : "Chức năng chọn khung giờ đang được hoàn thiện."}
+      </p>
     </div>
   );
 }

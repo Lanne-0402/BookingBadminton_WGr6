@@ -1,0 +1,211 @@
+components:
+  parameters:
+    IncludeInactive:
+      in: query
+      name: includeInactive
+      description: Đặt true và dùng token Admin để xem cả bản ghi đã ẩn
+      schema: { type: boolean, default: false }
+    CatalogWriteId:
+      in: path
+      name: idOrSlug
+      description: ObjectId dùng khi sửa hoặc ẩn bản ghi
+      required: true
+      schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+  schemas:
+    FacilityInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        slug: { type: string, description: Có thể bỏ qua khi tạo để sinh từ tên }
+        district: { type: string }
+        address: { type: string }
+        description: { type: string }
+        openTime: { type: string, example: '05:00' }
+        closeTime: { type: string, example: '23:00' }
+        amenities:
+          type: array
+          items: { type: string }
+        coverImage: { type: string }
+    CourtInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        slug: { type: string, description: Có thể bỏ qua khi tạo để sinh từ cơ sở và tên sân }
+        facilityId: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+        surfaceType: { type: string, enum: [THAM_PVC, SAN_GO, TIEU_CHUAN] }
+        pricePerHour: { type: number, minimum: 10000 }
+        peakPricePerHour: { type: number, minimum: 10000 }
+        description: { type: string }
+        status: { type: string, enum: [ACTIVE, MAINTENANCE] }
+  responses:
+    FacilityWritten:
+      description: Dữ liệu cơ sở sau khi ghi
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean, example: true }
+              data: { $ref: '#/components/schemas/Facility' }
+    CourtWritten:
+      description: Dữ liệu sân sau khi ghi
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean, example: true }
+              data: { $ref: '#/components/schemas/Court' }
+    CatalogUnauthorized:
+      description: Thiếu token hoặc token không hợp lệ
+    CatalogForbidden:
+      description: Yêu cầu quyền Admin
+    CatalogInvalidInput:
+      description: Dữ liệu không hợp lệ
+
+/api/facilities:
+  post:
+    summary: Tạo cơ sở
+    tags: [Facilities]
+    security: [{ bearerAuth: [] }]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/FacilityInput'
+              - required: [name, district, address]
+    responses:
+      '201': { $ref: '#/components/responses/FacilityWritten' }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '409': { description: Tên hoặc slug đã tồn tại }
+      '422': { $ref: '#/components/responses/CatalogInvalidInput' }
+
+/api/facilities/{idOrSlug}:
+  put:
+    summary: Sửa các trường được gửi của cơ sở
+    tags: [Facilities]
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - $ref: '#/components/parameters/CatalogWriteId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FacilityInput' }
+    responses:
+      '200': { $ref: '#/components/responses/FacilityWritten' }
+      '400': { description: ObjectId không hợp lệ }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy cơ sở }
+      '409': { description: Tên hoặc slug đã tồn tại }
+      '422': { $ref: '#/components/responses/CatalogInvalidInput' }
+  delete:
+    summary: Ẩn cơ sở
+    tags: [Facilities]
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - $ref: '#/components/parameters/CatalogWriteId'
+    responses:
+      '200': { $ref: '#/components/responses/FacilityWritten' }
+      '400': { description: ObjectId không hợp lệ }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy cơ sở }
+      '409': { description: Cơ sở còn sân chưa ẩn, kể cả sân bảo trì }
+
+/api/courts:
+  post:
+    summary: Tạo sân trong một cơ sở đang hiển thị
+    tags: [Courts]
+    security: [{ bearerAuth: [] }]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/CourtInput'
+              - required: [name, facilityId, pricePerHour, peakPricePerHour]
+    responses:
+      '201': { $ref: '#/components/responses/CourtWritten' }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy cơ sở }
+      '409': { description: Slug đã tồn tại hoặc cơ sở đã ẩn }
+      '422': { $ref: '#/components/responses/CatalogInvalidInput' }
+
+/api/courts/{idOrSlug}:
+  put:
+    summary: Sửa các trường được gửi của sân
+    tags: [Courts]
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - $ref: '#/components/parameters/CatalogWriteId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CourtInput' }
+    responses:
+      '200': { $ref: '#/components/responses/CourtWritten' }
+      '400': { description: ObjectId không hợp lệ }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy sân hoặc cơ sở }
+      '409': { description: Slug trùng, cơ sở đích đã ẩn hoặc sân còn đơn khi chuyển cơ sở }
+      '422': { $ref: '#/components/responses/CatalogInvalidInput' }
+  delete:
+    summary: Ẩn sân
+    tags: [Courts]
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - $ref: '#/components/parameters/CatalogWriteId'
+    responses:
+      '200': { $ref: '#/components/responses/CourtWritten' }
+      '400': { description: ObjectId không hợp lệ }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy sân }
+      '409': { description: Có đơn PENDING hoặc CONFIRMED chưa tới giờ kết thúc }
+
+/api/courts/{id}/images:
+  post:
+    summary: Tải ảnh JPEG, PNG hoặc WebP lên Cloudinary
+    tags: [Courts]
+    security: [{ bearerAuth: [] }]
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [images]
+            properties:
+              images:
+                type: array
+                minItems: 1
+                maxItems: 5
+                description: Mỗi ảnh dưới 5 MiB
+                items: { type: string, format: binary }
+    responses:
+      '200': { $ref: '#/components/responses/CourtWritten' }
+      '400': { description: ObjectId không hợp lệ }
+      '401': { $ref: '#/components/responses/CatalogUnauthorized' }
+      '403': { $ref: '#/components/responses/CatalogForbidden' }
+      '404': { description: Không tìm thấy sân đang hiển thị }
+      '413': { description: Vượt giới hạn số ảnh hoặc dung lượng }
+      '415': { description: Sai kiểu nội dung hoặc định dạng ảnh }
+      '422': { $ref: '#/components/responses/CatalogInvalidInput' }
+      '502': { description: Cloudinary không lưu được ảnh }
+      '503': { description: Máy chủ chưa cấu hình Cloudinary }
