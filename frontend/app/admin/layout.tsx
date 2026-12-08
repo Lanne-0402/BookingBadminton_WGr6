@@ -57,7 +57,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8 sm:px-6 md:flex-row lg:px-8">
       <aside className="w-full shrink-0 md:w-64">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
           <p className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
             Quản trị viên
           </p>
@@ -70,8 +70,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                   href={href}
                   className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 transition ${
                     active
-                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400"
-                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      ? "bg-green-50 text-green-700 dark:bg-green-950/70 dark:text-green-300"
+                      : "text-slate-700 hover:bg-green-50/50 dark:text-slate-300 dark:hover:bg-green-950/40"
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -82,7 +82,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </aside>
-      <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-w-0 flex-1 rounded-2xl border border-green-100 bg-white p-6 shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
         {children}
       </div>
     </div>

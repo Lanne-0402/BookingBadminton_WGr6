@@ -66,7 +66,7 @@ export default function FavoritesPage() {
               clearFavorites();
               toast("Đã xóa toàn bộ danh sách yêu thích");
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-sm font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 transition"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-4 py-1.5 text-sm font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 transition"
           >
             <Trash2 className="h-4 w-4" />
             Xóa tất cả
@@ -75,41 +75,39 @@ export default function FavoritesPage() {
       </div>
 
       {favorites.length === 0 ? (
-        <div className="mt-10 flex flex-col items-center rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center dark:border-slate-700 dark:bg-slate-900">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-rose-50 text-rose-500 dark:bg-rose-950/60">
+        <div className="mt-10 flex flex-col items-center rounded-3xl border border-dashed border-green-200 bg-gradient-to-b from-green-50/40 to-white px-6 py-16 text-center dark:border-green-900/70 dark:from-green-950/20 dark:to-[#0f1c15]">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-green-50 text-green-600 dark:bg-green-950/70 dark:text-green-400">
             <Heart className="h-7 w-7" />
           </div>
           <h2 className="mt-4 text-lg font-bold">Chưa có sân yêu thích nào</h2>
           <p className="mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">
             Nhấn biểu tượng trái tim trên các sân cầu lông bạn hay chơi để lưu lại và đặt nhanh lần sau.
           </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Link
-              href="/courts"
-              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition"
-            >
-              Khám phá danh sách sân
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                SAMPLE_COURTS.forEach((c) => toggleFavorite(c));
-                toast.success("Đã thêm 2 sân mẫu vào yêu thích");
-              }}
-              className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition"
-            >
-              Thêm 2 sân mẫu để xem thử
-            </button>
-          </div>
+          <Link
+            href="/courts"
+            className="boobad-cta-gradient mt-6 rounded-full px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-green-500/20 transition"
+          >
+            Khám phá danh sách sân
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              SAMPLE_COURTS.forEach((c) => toggleFavorite(c));
+              toast.success("Đã thêm 2 sân mẫu vào yêu thích");
+            }}
+            className="mt-3 text-xs font-medium text-slate-400 underline-offset-4 hover:text-green-600 hover:underline dark:hover:text-green-400 transition"
+          >
+            Xem thử với 2 sân mẫu
+          </button>
         </div>
       ) : (
         <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {favorites.map((court) => (
             <article
               key={court._id}
-              className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md dark:border-slate-800 dark:bg-slate-900"
+              className="flex flex-col overflow-hidden rounded-2xl border border-green-100 bg-white shadow-xs transition hover:border-green-200 hover:shadow-md dark:border-green-950 dark:bg-[#0f1c15]"
             >
-              <div className="relative h-44 w-full bg-slate-200 dark:bg-slate-800">
+              <div className="relative h-44 w-full bg-green-50 dark:bg-green-950/40">
                 {court.image ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -119,10 +117,10 @@ export default function FavoritesPage() {
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center text-sm text-slate-400">
-                    ShuttleBook Court
+                    BooBad Court
                   </div>
                 )}
-                <span className="absolute left-3 top-3 rounded-lg bg-slate-900/75 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur">
+                <span className="absolute left-3 top-3 rounded-full bg-slate-900/75 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
                   {SURFACE_LABELS[court.surfaceType] || court.surfaceType}
                 </span>
                 <button
@@ -139,16 +137,16 @@ export default function FavoritesPage() {
               </div>
 
               <div className="flex flex-1 flex-col p-5">
-                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                <p className="text-xs font-semibold uppercase tracking-wide text-green-600 dark:text-green-400">
                   {court.facilityName}
                 </p>
                 <h2 className="mt-1 text-lg font-bold">{court.name}</h2>
                 <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                  <MapPin className="h-3.5 w-3.5" />
+                  <MapPin className="h-3.5 w-3.5 text-green-600 dark:text-green-400" />
                   {court.district}
                 </p>
 
-                <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-950">
+                <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-green-50/60 p-3 text-xs dark:bg-[#08110c]">
                   <div>
                     <p className="text-slate-500">Giờ thường</p>
                     <p className="font-bold text-slate-900 dark:text-slate-100">
@@ -165,7 +163,7 @@ export default function FavoritesPage() {
 
                 <Link
                   href={`/courts/${court.slug}`}
-                  className="mt-4 block w-full rounded-xl bg-emerald-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-emerald-700 transition"
+                  className="boobad-cta-gradient mt-4 block w-full rounded-xl py-2.5 text-center text-sm font-semibold text-white shadow-sm shadow-green-500/20 transition"
                 >
                   Xem lịch trống & Đặt sân
                 </Link>
