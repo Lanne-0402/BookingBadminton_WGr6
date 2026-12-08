@@ -2,6 +2,8 @@ const router = require("express").Router();
 const courtController = require("../controllers/courtController");
 const bookingController = require("../controllers/bookingController");
 const { authenticate, authorize } = require("../middlewares/auth");
+const { optionalAuthenticate } = require("../middlewares/optionalAuth");
+const { validateSlotsQuery } = require("../validators/bookingValidator");
 
 /**
  * @swagger
@@ -41,7 +43,12 @@ router.get("/", courtController.getCourts);
  *       200:
  *         description: Danh sách khung giờ available / booked / past
  */
-router.get("/:courtId/slots", bookingController.getAvailableSlots);
+router.get(
+  "/:courtId/slots",
+  optionalAuthenticate,
+  validateSlotsQuery,
+  bookingController.getAvailableSlots
+);
 
 router.get("/:slug", courtController.getCourtBySlug);
 
