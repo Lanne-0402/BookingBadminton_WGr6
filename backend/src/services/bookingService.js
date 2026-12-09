@@ -680,7 +680,12 @@ const createBookingService = (options = {}) => {
       throw httpError(409, "Đơn đặt sân đã được thanh toán trước đó");
     }
 
-    const nextStatus = existing.status === "PENDING" ? "CONFIRMED" : existing.status;
+    const nextStatus =
+      existing.status === "PENDING"
+        ? "CONFIRMED"
+        : existing.status === "CONFIRMED"
+          ? "COMPLETED"
+          : existing.status;
     const updated = await Booking.findOneAndUpdate(
       { _id: bookingId, status: { $ne: "CANCELLED" }, paymentStatus: { $ne: "PAID" } },
       {

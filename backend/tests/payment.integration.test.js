@@ -74,5 +74,34 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
       .send({ cancelReason: "Bận đột xuất" });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.data.paymentStatus).toBe("REFUNDED");
+
+    // Flow 2: CONFIRMED (pay after playing) -> QR payment auto-completes booking to COMPLETED
+    const postPlay = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({
+        courtId: court._id.toString(),
+        date,
+        startTime: "10:00",
+        endTime: "12:00",
+        customerName: "Trần B",
+        customerPhone: "0988777666",
+      });
+    expect(postPlay.status).toBe(201);
+    const postPlayId = postPlay.body.data._id;
+
+    const confirmed = await request(app)
+      .patch(`/api/admin/bookings/${postPlayId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "CONFIRMED" });
+    expect(confirmed.status).toBe(200);
+
+    const paidAfterPlay = await request(app)
+      .post(`/api/bookings/${postPlayId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ paymentMethod: "VIETQR" });
+    expect(paidAfterPlay.status).toBe(200);
+    expect(paidAfterPlay.body.data.status).toBe("COMPLETED");
+    expect(paidAfterPlay.body.data.paymentStatus).toBe("PAID");
   });
 });
