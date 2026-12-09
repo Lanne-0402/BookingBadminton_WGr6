@@ -117,10 +117,11 @@ BookingSchema.pre("validate", function () {
 BookingSchema.pre("save", async function () {
   if (!this.bookingCode) {
     const dateKey = this.date.replace(/-/g, "");
+    const session = typeof this.$session === "function" ? this.$session() : null;
     const counter = await Counter.findByIdAndUpdate(
       dateKey,
       { $inc: { seq: 1 } },
-      { upsert: true, new: true }
+      { upsert: true, new: true, ...(session ? { session } : {}) }
     );
     const seq = counter ? counter.seq : 1;
     this.bookingCode = `BDM-${dateKey}-${String(seq).padStart(4, "0")}`;

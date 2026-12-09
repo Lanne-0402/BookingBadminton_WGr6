@@ -50,6 +50,26 @@ router.get(
   bookingController.getAvailableSlots
 );
 
+/**
+ * @swagger
+ * /api/courts/{courtId}/slots/stream:
+ *   get:
+ *     summary: Luồng SSE cập nhật trạng thái khung giờ theo thời gian thực (TV3)
+ *     tags: [Bookings]
+ *     parameters:
+ *       - in: path
+ *         name: courtId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: date
+ *         schema: { type: string, example: "2026-12-10" }
+ *     responses:
+ *       200:
+ *         description: Luồng text/event-stream
+ */
+router.get("/:courtId/slots/stream", bookingController.streamCourtSlots);
+
 router.get("/:slug", courtController.getCourtBySlug);
 
 router.post("/", authenticate, authorize("ADMIN"), courtController.createCourt);

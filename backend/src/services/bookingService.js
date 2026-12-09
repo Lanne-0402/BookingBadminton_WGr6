@@ -1,5 +1,6 @@
 // @ts-check
 const assert = require("assert");
+const mongoose = require("mongoose");
 const Court = require("../models/Court");
 const Booking = require("../models/Booking");
 const {
@@ -21,6 +22,38 @@ const {
 } = require("../utils/bookingStateMachine");
 const { logEvent } = require("../utils/logger");
 const { slotHoldService } = require("./slotHoldService");
+const { slotStreamService } = require("./slotStreamService");
+
+/**
+ * Persist a Booking (plus its pre-save Counter increment) inside a MongoDB transaction
+ * when running on a Replica Set (e.g. Atlas), falling back gracefully on standalone instances.
+ * @param {Record<string, unknown>} doc
+ */
+const persistBookingWithOptionalTransaction = async (doc) => {
+  const session = await mongoose.startSession();
+  try {
+    /** @type {any} */
+    let created = null;
+    await session.withTransaction(async () => {
+      const [item] = await Booking.create([doc], { session });
+      created = item;
+    });
+    return created;
+  } catch (err) {
+    const e = /** @type {{ code?: number, codeName?: string, message?: string }} */ (err);
+    const unsupported =
+      e?.code === 20 ||
+      e?.codeName === "IllegalOperation" ||
+      (typeof e?.message === "string" &&
+        e.message.includes("Transaction numbers are only allowed on a replica set"));
+    if (unsupported) {
+      return Booking.create(doc);
+    }
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+};
 
 /**
  * @param {number} status
@@ -227,7 +260,7 @@ const createBookingService = (options = {}) => {
         throw httpError(409, "Khung giờ đã có người đặt");
       }
 
-      return holds.acquireUserHold({
+      const hold = await holds.acquireUserHold({
         userId,
         courtId: court._id.toString(),
         date,
@@ -235,6 +268,12 @@ const createBookingService = (options = {}) => {
         endTime,
         slots,
       });
+      slotStreamService.emitSlotChange({
+        courtId: court._id.toString(),
+        date,
+        type: "hold.created",
+      });
+      return hold;
     });
   };
 
@@ -244,6 +283,7 @@ const createBookingService = (options = {}) => {
    */
   const releaseSlotHold = async ({ holdId, userId }) => {
     await holds.releaseUserHold(holdId, userId);
+    slotStreamService.emitSlotChange({ courtId: "*", type: "hold.released" });
     return { holdId, released: true };
   };
 
@@ -336,7 +376,7 @@ const createBookingService = (options = {}) => {
 
       let booking;
       try {
-        booking = await Booking.create({
+        booking = await persistBookingWithOptionalTransaction({
           userId,
           courtId: court._id,
           facilityId: facility._id,
@@ -383,6 +423,12 @@ const createBookingService = (options = {}) => {
         slots,
         totalPrice: booking.totalPrice,
         userId,
+      });
+
+      slotStreamService.emitSlotChange({
+        courtId: court._id.toString(),
+        date,
+        type: "booking.created",
       });
 
       return booking;
@@ -479,6 +525,12 @@ const createBookingService = (options = {}) => {
       bookingId: updated._id.toString(),
       bookingCode: updated.bookingCode,
       userId,
+    });
+
+    slotStreamService.emitSlotChange({
+      courtId: updated.courtId.toString(),
+      date: updated.date,
+      type: "booking.cancelled",
     });
 
     return updated;
@@ -581,6 +633,18 @@ const createBookingService = (options = {}) => {
       nextStatus: status,
       adminId,
     });
+
+    if (status === "CANCELLED") {
+      const cid =
+        updated.courtId && typeof updated.courtId === "object" && "_id" in updated.courtId
+          ? String(updated.courtId._id)
+          : String(updated.courtId);
+      slotStreamService.emitSlotChange({
+        courtId: cid,
+        date: updated.date,
+        type: "booking.cancelled",
+      });
+    }
 
     return updated;
   };
