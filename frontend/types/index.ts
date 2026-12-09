@@ -64,6 +64,9 @@ export interface BookingQuote {
   totalPrice: number;
 }
 
+export type PaymentStatus = "UNPAID" | "PAID" | "REFUNDED";
+export type PaymentMethod = "VIETQR" | "CASH";
+
 export interface Booking {
   _id: string;
   bookingCode: string;
@@ -85,6 +88,10 @@ export interface Booking {
   discountAmount: number;
   totalPrice: number;
   status: BookingStatus;
+  paymentStatus?: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string | null;
+  paymentRef?: string;
   note?: string;
   cancelReason?: string;
   createdAt: string;
@@ -196,10 +203,20 @@ export interface DailyRevenueStat {
   bookingCount: number;
 }
 
+export interface PaymentSummaryStat {
+  paidRevenue: number;
+  unpaidRevenue: number;
+  refundedAmount: number;
+  paidCount: number;
+  unpaidCount: number;
+  refundedCount: number;
+}
+
 export interface StatsOverview {
   totalRevenue: number;
   totalBookings: number;
   bookingsByStatus: Record<BookingStatus, number>;
+  paymentSummary?: PaymentSummaryStat;
   today: {
     date: string;
     bookedHours: number;
