@@ -12,6 +12,7 @@ import type {
   Facility,
   MyBookingsQuery,
   PaginatedResponse,
+  PaymentMethod,
   ReleaseSlotHoldResponse,
   SlotsResponse,
   StatsOverview,
@@ -168,4 +169,26 @@ export async function getFacilitiesSafe(): Promise<Facility[]> {
   } catch {
     return [];
   }
+}
+
+export async function payBookingMock(
+  id: string,
+  paymentMethod: PaymentMethod = "VIETQR"
+): Promise<Booking> {
+  const { data } = await api.post<ApiResponse<Booking>>(
+    `/bookings/${encodeURIComponent(id)}/pay`,
+    { paymentMethod }
+  );
+  return data.data;
+}
+
+export function getCourtSlotsStreamUrl(courtId: string, date: string): string {
+  const base = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
+  return `${base}/courts/${encodeURIComponent(courtId)}/slots/stream?date=${encodeURIComponent(date)}`;
+}
+
+export function buildVietQrImageUrl(amount: number, bookingCode: string): string {
+  const addInfo = encodeURIComponent(`BOOBAD ${bookingCode}`);
+  const accountName = encodeURIComponent("BOOBAD SPORT GROUP 6");
+  return `https://img.vietqr.io/image/MB-0901234567-compact2.png?amount=${Math.max(0, Math.round(amount))}&addInfo=${addInfo}&accountName=${accountName}`;
 }
