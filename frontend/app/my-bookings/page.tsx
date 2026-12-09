@@ -177,11 +177,11 @@ export default function MyBookingsPage() {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <CalendarDays className="mx-auto size-8 text-emerald-600" />
-        <h1 className="mt-3 text-xl font-bold tracking-tight text-foreground">
+        <h1 className="mt-3 text-xl font-medium tracking-[-0.01em] text-foreground">
           Đăng nhập để xem lịch đặt sân
         </h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Theo dõi lịch sắp tới, thanh toán VietQR và xuất phiếu đặt sân PDF.
+          Theo dõi lịch sắp tới, thanh toán VietQR và xuất phiếu đặt sân PDF
         </p>
         <Button asChild className="mt-5 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700">
           <Link href="/login">
@@ -198,11 +198,11 @@ export default function MyBookingsPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-medium tracking-[-0.02em] text-foreground sm:text-3xl">
             Lịch đặt sân của tôi
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Quản lý lịch chơi, thanh toán VietQR và in phiếu sân. Hỗ trợ hủy miễn phí trước giờ chơi 2 tiếng.
+            Quản lý lịch chơi, thanh toán VietQR và in phiếu sân · Hủy miễn phí trước giờ chơi 2 tiếng
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -296,29 +296,29 @@ export default function MyBookingsPage() {
 
             return (
               <section className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Lịch sắp tới nổi bật
+                <p className="text-sm font-medium text-muted-foreground">
+                  Lịch sắp tới
                 </p>
                 <div
                   data-testid="my-booking-card"
-                  className="grid overflow-hidden rounded-xl border border-emerald-600/30 bg-card shadow-xs sm:grid-cols-[152px_1fr_auto]"
+                  className="grid overflow-hidden rounded-xl border border-border border-l-2 border-l-emerald-600 bg-card sm:grid-cols-[156px_1fr_auto]"
                 >
-                  {/* Ticket Left Stub: Big Date & Time */}
-                  <div className="flex flex-row items-center justify-between border-b border-dashed border-border bg-emerald-50/60 px-5 py-4 sm:flex-col sm:justify-center sm:border-r sm:border-b-0 dark:bg-emerald-950/30">
+                  {/* Ticket Left Stub: Court Scoreboard Date & Time */}
+                  <div className="flex flex-row items-center justify-between border-b border-dashed border-border bg-muted/40 px-5 py-4 sm:flex-col sm:justify-center sm:border-r sm:border-b-0">
                     <div className="text-left sm:text-center">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {dateBadge.month}
                       </span>
-                      <div className="text-3xl font-bold leading-none tabular-nums text-foreground">
+                      <div className="font-mono text-3xl font-medium leading-none tabular-nums text-foreground">
                         {dateBadge.day}
                       </div>
                     </div>
                     <div className="text-right sm:mt-2 sm:text-center">
-                      <div className="text-sm font-bold tabular-nums text-foreground">
-                        {heroBooking.startTime} – {heroBooking.endTime}
+                      <div className="font-mono text-sm font-medium tabular-nums text-foreground">
+                        {heroBooking.startTime}–{heroBooking.endTime}
                       </div>
-                      <span className="text-[11px] text-muted-foreground">
-                        {heroBooking.durationHours} giờ chơi
+                      <span className="text-xs text-muted-foreground">
+                        {heroBooking.durationHours} giờ
                       </span>
                     </div>
                   </div>
@@ -344,7 +344,7 @@ export default function MyBookingsPage() {
                           {payMeta.label}
                         </span>
                       </div>
-                      <h2 className="mt-1.5 text-lg font-bold tracking-tight text-foreground">
+                      <h2 className="mt-1.5 text-lg font-medium tracking-[-0.01em] text-foreground">
                         {getCourtName(heroBooking)}
                       </h2>
                       {getFacilityLabel(heroBooking) && (
@@ -376,8 +376,8 @@ export default function MyBookingsPage() {
                   {/* Ticket Right Actions */}
                   <div className="flex flex-row items-center justify-between gap-3 border-t border-border/70 px-5 py-4 sm:flex-col sm:items-end sm:justify-between sm:border-t-0 sm:border-l">
                     <div className="sm:text-right">
-                      <span className="text-[11px] text-muted-foreground">Tổng tiền</span>
-                      <div className="text-xl font-bold tabular-nums text-foreground">
+                      <span className="text-xs text-muted-foreground">Tổng tiền</span>
+                      <div className="font-mono text-xl font-medium tabular-nums text-foreground">
                         {formatVnd(heroBooking.totalPrice)}
                       </div>
                     </div>
@@ -430,7 +430,7 @@ export default function MyBookingsPage() {
           {listBookings.length > 0 && (
             <section className="space-y-2">
               {heroBooking && (
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-sm font-medium text-muted-foreground">
                   Các đơn khác
                 </p>
               )}

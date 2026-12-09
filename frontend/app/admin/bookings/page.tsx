@@ -212,11 +212,11 @@ export default function AdminBookingsPage() {
       {/* Header + Export + Pending Focal Chip */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-2xl font-medium tracking-[-0.02em] text-foreground">
             Quản lý đơn đặt sân
           </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Duyệt lịch, đối soát thanh toán và theo dõi luồng trạng thái đơn.
+          <p className="mt-1 text-sm text-muted-foreground">
+            Duyệt lịch, đối soát thanh toán và cập nhật trạng thái đơn
           </p>
         </div>
 
@@ -274,9 +274,9 @@ export default function AdminBookingsPage() {
           <Input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Tìm mã BDM-, tên khách, SĐT..."
+            placeholder="Tìm mã đơn, khách, SĐT"
             data-testid="admin-search-input"
-            className="h-8 border-transparent bg-muted/50 pl-8 text-xs focus-visible:border-border focus-visible:bg-background"
+            className="h-9 border-transparent bg-muted/50 pl-8 text-xs focus-visible:border-border focus-visible:bg-background"
           />
         </div>
 
@@ -633,9 +633,9 @@ export default function AdminBookingsPage() {
                         </span>
                       </div>
                     )}
-                    <div className="flex items-baseline justify-between py-3 text-sm font-bold">
+                    <div className="flex items-baseline justify-between py-3 text-sm font-medium">
                       <span>Tổng cộng</span>
-                      <span className="text-lg tabular-nums text-emerald-700 dark:text-emerald-400">
+                      <span className="font-mono text-lg font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
                         {formatVnd(detailBooking.totalPrice)}
                       </span>
                     </div>
