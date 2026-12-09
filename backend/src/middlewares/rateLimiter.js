@@ -18,8 +18,8 @@ const apiLimiter = rateLimit({
 });
 
 /**
- * Giới hạn chặt cho các endpoint xác thực nhạy cảm (/login, /register)
- * Chống tấn công dò mật khẩu (brute-force): tối đa 10 request / 15 phút / IP
+ * Giới hạn chặt cho các endpoint xác thực nhạy cảm (/login, /register, /refresh)
+ * Chống tấn công dò mật khẩu / spam làm mới token: tối đa 10 request / 15 phút / IP
  */
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -29,7 +29,7 @@ const authLimiter = rateLimit({
   skip: skipIfDisabled,
   message: {
     success: false,
-    message: "Thao tác đăng nhập/đăng ký quá nhiều lần, vui lòng thử lại sau 15 phút",
+    message: "Thao tác xác thực quá nhiều lần, vui lòng thử lại sau 15 phút",
   },
 });
 
