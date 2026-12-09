@@ -1,5 +1,18 @@
 // @ts-check
 const { bookingService } = require("../services/bookingService");
+const { slotStreamService } = require("../services/slotStreamService");
+
+/**
+ * GET /api/courts/:courtId/slots/stream (Server-Sent Events)
+ * @param {any} req
+ * @param {any} res
+ */
+const streamCourtSlots = (req, res) => {
+  slotStreamService.openCourtSlotStream(req, res, {
+    courtId: req.params.courtId,
+    date: req.query.date ? String(req.query.date) : undefined,
+  });
+};
 
 /**
  * @param {any} req
@@ -219,6 +232,7 @@ const updateBookingStatus = async (req, res, next) => {
 
 module.exports = {
   getAvailableSlots,
+  streamCourtSlots,
   getBookingQuote,
   createSlotHold,
   releaseSlotHold,
