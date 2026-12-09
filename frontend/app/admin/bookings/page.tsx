@@ -1,26 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
+  AlertCircle,
   AlertTriangle,
   Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileText,
   Loader2,
   RefreshCw,
   RotateCcw,
   Search,
-  XCircle,
+  X,
 } from "lucide-react";
 import type { Booking, BookingStatus } from "@/types";
 import {
   getAdminBookings,
   getApiErrorMessage,
   getFacilitiesSafe,
-  updateAdminBookingStatus,
 } from "@/lib/bookingApi";
 import {
   ADMIN_NEXT_STATUSES,
@@ -28,18 +30,18 @@ import {
   formatDateVN,
   formatVnd,
 } from "@/lib/bookingFormat";
-import { Card, CardContent } from "@/components/ui/card";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
+  exportBookingsToExcelCsv,
+  getPaymentMeta,
+  printBookingReceiptPdf,
+} from "@/lib/bookingExport";
+import { updateAdminBookingStatusServerAction } from "@/app/actions/bookingActions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -48,8 +50,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -57,42 +66,26 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "ALL" | BookingStatus;
-
 const PAGE_LIMIT = 10;
-const MAX_CANCEL_REASON_LEN = 300;
 
 function getCourtName(booking: Booking): string {
-  if (typeof booking.courtId === "object" && booking.courtId !== null) {
-    return booking.courtId.name || "Sân cầu lông";
-  }
-  return "Sân cầu lông";
+  return typeof booking.courtId === "object" && booking.courtId ? booking.courtId.name : "—";
 }
 
 function getFacilityName(booking: Booking): string {
-  if (typeof booking.facilityId === "object" && booking.facilityId !== null) {
-    return [booking.facilityId.name, booking.facilityId.district].filter(Boolean).join(" · ");
-  }
-  return "";
-}
-
-function getStatusSuccessMessage(nextStatus: BookingStatus): string {
-  switch (nextStatus) {
-    case "CONFIRMED":
-      return "Đã duyệt đơn đặt sân";
-    case "COMPLETED":
-      return "Đã đánh dấu hoàn thành đơn đặt sân";
-    case "CANCELLED":
-      return "Đã hủy đơn đặt sân";
-    default:
-      return "Cập nhật trạng thái đơn thành công";
-  }
+  return typeof booking.facilityId === "object" && booking.facilityId
+    ? booking.facilityId.name
+    : "";
 }
 
 export default function AdminBookingsPage() {
@@ -105,36 +98,30 @@ export default function AdminBookingsPage() {
   const [facilityFilter, setFacilityFilter] = useState<string>("ALL");
   const [page, setPage] = useState<number>(1);
 
+  const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
-  const [cancelReasonInput, setCancelReasonInput] = useState<string>("");
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const trimmed = searchInput.trim();
-    if (trimmed === debouncedQ) return;
-    const timer = setTimeout(() => {
-      setDebouncedQ(trimmed);
-      setPage(1);
+    const timer = window.setTimeout(() => {
+      const nextQ = searchInput.trim();
+      setDebouncedQ((prev) => {
+        if (prev !== nextQ) setPage(1);
+        return nextQ;
+      });
     }, 300);
-    return () => clearTimeout(timer);
-  }, [searchInput, debouncedQ]);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
-  const facilitiesQuery = useQuery({
+  const { data: facilities = [] } = useQuery({
     queryKey: ["facilities-safe"],
     queryFn: getFacilitiesSafe,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 5 * 60_000,
   });
 
-  const bookingsQuery = useQuery({
-    queryKey: [
-      "admin-bookings",
-      {
-        q: debouncedQ,
-        status: statusFilter,
-        date: dateFilter,
-        facilityId: facilityFilter,
-        page,
-      },
-    ],
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ["admin-bookings", debouncedQ, statusFilter, dateFilter, facilityFilter, page],
     queryFn: () =>
       getAdminBookings({
         q: debouncedQ || undefined,
@@ -144,37 +131,69 @@ export default function AdminBookingsPage() {
         page,
         limit: PAGE_LIMIT,
       }),
+    staleTime: 10_000,
   });
 
+  // Lightweight pending counter for top focal action chip
+  const { data: pendingMeta } = useQuery({
+    queryKey: ["admin-bookings-pending-count"],
+    queryFn: () => getAdminBookings({ status: "PENDING", page: 1, limit: 1 }),
+    staleTime: 15_000,
+  });
+
+  // State machine mutation backed by Next.js Server Action
   const statusMutation = useMutation({
-    mutationFn: ({
-      bookingId,
+    mutationFn: async ({
+      id,
       status,
-      cancelReason,
+      reason,
     }: {
-      bookingId: string;
+      id: string;
       status: BookingStatus;
-      cancelReason?: string;
-    }) =>
-      updateAdminBookingStatus(bookingId, {
+      reason?: string;
+    }) => {
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("accessToken") || undefined : undefined;
+      const result = await updateAdminBookingStatusServerAction({
+        bookingId: id,
         status,
-        ...(cancelReason ? { cancelReason } : {}),
-      }),
-    onSuccess: (_updated, variables) => {
-      toast.success(getStatusSuccessMessage(variables.status));
+        cancelReason: reason,
+        accessToken: token,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.message || "Không thể cập nhật trạng thái đơn");
+      }
+      return result.data;
+    },
+    onMutate: ({ id, status }) => {
+      setPendingActionKey(`${id}:${status}`);
+    },
+    onSuccess: (updated, { status }) => {
+      toast.success(`Đã chuyển đơn sang ${BOOKING_STATUS_META[status].label}`);
+      setCancelTarget(null);
+      setCancelReason("");
+      if (detailBooking && detailBooking._id === updated._id) {
+        setDetailBooking(updated);
+      }
       void queryClient.invalidateQueries({ queryKey: ["admin-bookings"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-bookings-pending-count"] });
       void queryClient.invalidateQueries({ queryKey: ["stats-overview"] });
     },
     onError: (err) => {
-      toast.error(getApiErrorMessage(err, "Không thể cập nhật trạng thái đơn"));
+      toast.error(getApiErrorMessage(err, "Cập nhật trạng thái thất bại"));
+    },
+    onSettled: () => {
+      setPendingActionKey(null);
     },
   });
 
-  const hasActiveFilters =
-    searchInput.trim().length > 0 ||
-    statusFilter !== "ALL" ||
-    dateFilter.length > 0 ||
-    facilityFilter !== "ALL";
+  const bookings = useMemo(() => data?.data ?? [], [data?.data]);
+  const pagination = data?.pagination;
+  const pendingCount = pendingMeta?.pagination?.total ?? 0;
+
+  const hasActiveFilters = Boolean(
+    searchInput.trim() || statusFilter !== "ALL" || dateFilter || facilityFilter !== "ALL"
+  );
 
   const handleResetFilters = () => {
     setSearchInput("");
@@ -185,449 +204,568 @@ export default function AdminBookingsPage() {
     setPage(1);
   };
 
-  const handleDirectTransition = (bookingId: string, nextStatus: BookingStatus) => {
-    statusMutation.mutate({ bookingId, status: nextStatus });
-  };
-
-  const handleOpenCancelDialog = (booking: Booking) => {
-    setCancelTarget(booking);
-    setCancelReasonInput("");
-  };
-
-  const handleCloseCancelDialog = (open: boolean) => {
-    if (!open) {
-      setCancelTarget(null);
-      setCancelReasonInput("");
-    }
-  };
-
-  const handleConfirmCancel = () => {
-    if (!cancelTarget) return;
-    const trimmedReason = cancelReasonInput.trim();
-    const bookingId = cancelTarget._id;
-
-    setCancelTarget(null);
-    setCancelReasonInput("");
-
-    statusMutation.mutate({
-      bookingId,
-      status: "CANCELLED",
-      ...(trimmedReason ? { cancelReason: trimmedReason } : {}),
-    });
-  };
-
-  const facilities = facilitiesQuery.data ?? [];
-  const bookings = bookingsQuery.data?.data ?? [];
-  const pagination = bookingsQuery.data?.pagination;
-  const totalPages = Math.max(1, pagination?.totalPages ?? 1);
-
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Header + Export + Pending Focal Chip */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-            Quản lý Đơn đặt sân
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Quản lý đơn đặt sân
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Tra cứu, duyệt đơn, hoàn thành và hủy lịch theo quy trình trạng thái chặt chẽ.
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Duyệt lịch, đối soát thanh toán và theo dõi luồng trạng thái đơn.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={bookingsQuery.isFetching}
-          onClick={() => void bookingsQuery.refetch()}
-          className="w-fit border-green-200 hover:bg-green-50 dark:border-green-900 dark:hover:bg-green-950/60"
-        >
-          <RefreshCw className={cn("size-3.5", bookingsQuery.isFetching && "animate-spin")} />
-          Làm mới
-        </Button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter(statusFilter === "PENDING" ? "ALL" : "PENDING");
+                setPage(1);
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition",
+                statusFilter === "PENDING"
+                  ? "border-amber-500 bg-amber-500 text-white"
+                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+              )}
+            >
+              <AlertCircle className="size-3.5" />
+              {pendingCount} đơn chờ duyệt
+            </button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            disabled={bookings.length === 0}
+            onClick={() => {
+              exportBookingsToExcelCsv(bookings);
+              toast.success("Đã xuất danh sách ra file CSV/Excel");
+            }}
+          >
+            <Download className="size-3.5" />
+            Xuất Excel/CSV
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1.5 text-xs text-muted-foreground"
+            onClick={() => refetch()}
+            disabled={isFetching}
+          >
+            <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
+            Làm mới
+          </Button>
+        </div>
       </div>
 
-      {/* Filter Bar */}
-      <Card className="border border-green-100 bg-[#fafdfb] shadow-none dark:border-green-950 dark:bg-[#08110c]">
-        <CardContent className="grid gap-3 pt-0 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative sm:col-span-2 lg:col-span-4">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              data-testid="admin-bookings-search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Tìm mã BDM-..., tên, SĐT..."
-              className="h-9 border-green-200 bg-white pl-8 dark:border-green-900 dark:bg-[#0f1c15]"
-            />
-          </div>
+      {/* Single-row Flat Inline Toolbar (no heavy wrapper card) */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-2.5">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Tìm mã BDM-, tên khách, SĐT..."
+            data-testid="admin-search-input"
+            className="h-8 border-transparent bg-muted/50 pl-8 text-xs focus-visible:border-border focus-visible:bg-background"
+          />
+        </div>
 
-          <div className="lg:col-span-2">
-            <Select
-              value={statusFilter}
-              onValueChange={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="h-9 w-full border-green-200 bg-white dark:border-green-900 dark:bg-[#0f1c15]">
-                <SelectValue placeholder="Trạng thái" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Tất cả trạng thái</SelectItem>
-                <SelectItem value="PENDING">{BOOKING_STATUS_META.PENDING.label}</SelectItem>
-                <SelectItem value="CONFIRMED">{BOOKING_STATUS_META.CONFIRMED.label}</SelectItem>
-                <SelectItem value="COMPLETED">{BOOKING_STATUS_META.COMPLETED.label}</SelectItem>
-                <SelectItem value="CANCELLED">{BOOKING_STATUS_META.CANCELLED.label}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => {
+            setStatusFilter(v as StatusFilter);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="h-8 w-[148px] text-xs">
+            <SelectValue placeholder="Trạng thái" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">Mọi trạng thái</SelectItem>
+            <SelectItem value="PENDING">Chờ xác nhận</SelectItem>
+            <SelectItem value="CONFIRMED">Đã xác nhận</SelectItem>
+            <SelectItem value="COMPLETED">Hoàn thành</SelectItem>
+            <SelectItem value="CANCELLED">Đã hủy</SelectItem>
+          </SelectContent>
+        </Select>
 
-          <div className="lg:col-span-2">
-            <Input
-              type="date"
-              aria-label="Lọc theo ngày chơi"
-              value={dateFilter}
-              onChange={(e) => {
-                setDateFilter(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 border-green-200 bg-white tabular-nums dark:border-green-900 dark:bg-[#0f1c15]"
-            />
-          </div>
+        <Input
+          type="date"
+          value={dateFilter}
+          onChange={(e) => {
+            setDateFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Lọc theo ngày chơi"
+          className="h-8 w-[145px] text-xs tabular-nums"
+        />
 
-          <div className="lg:col-span-3">
-            <Select
-              value={facilityFilter}
-              onValueChange={(value) => {
-                setFacilityFilter(value);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="h-9 w-full border-green-200 bg-white dark:border-green-900 dark:bg-[#0f1c15]">
-                <SelectValue placeholder="Tất cả cơ sở" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Tất cả cơ sở</SelectItem>
-                {facilities.map((facility) => (
-                  <SelectItem key={facility._id} value={facility._id}>
-                    {facility.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+        {facilities.length > 0 && (
+          <Select
+            value={facilityFilter}
+            onValueChange={(v) => {
+              setFacilityFilter(v);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="h-8 w-[170px] text-xs">
+              <SelectValue placeholder="Tất cả cơ sở" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">Tất cả cơ sở</SelectItem>
+              {facilities.map((f) => (
+                <SelectItem key={f._id} value={f._id}>
+                  {f.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
 
-          <div className="flex items-center lg:col-span-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!hasActiveFilters}
-              onClick={handleResetFilters}
-              className="h-9 w-full border-green-200 bg-white hover:bg-green-50 dark:border-green-900 dark:bg-[#0f1c15] dark:hover:bg-green-950/60"
-            >
-              <RotateCcw className="size-3.5" />
-              <span className="lg:sr-only">Đặt lại</span>
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+        {hasActiveFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleResetFilters}
+            className="h-8 gap-1 px-2 text-xs text-muted-foreground"
+          >
+            <RotateCcw className="size-3" />
+            Đặt lại
+          </Button>
+        )}
+      </div>
 
-      {/* Error State */}
-      {bookingsQuery.isError && (
+      {/* Table */}
+      {isError ? (
         <Alert variant="destructive">
           <AlertTriangle className="size-4" />
-          <AlertTitle>Không tải được danh sách đơn đặt</AlertTitle>
-          <AlertDescription className="flex flex-col gap-2">
-            <span>
-              {getApiErrorMessage(bookingsQuery.error, "Vui lòng kiểm tra quyền quản trị hoặc thử lại")}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void bookingsQuery.refetch()}
-              className="w-fit"
-            >
-              <RefreshCw className="size-3" />
+          <AlertTitle>Không tải được danh sách đơn</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-2">
+            <span>{getApiErrorMessage(error)}</span>
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
               Thử lại
             </Button>
           </AlertDescription>
         </Alert>
-      )}
-
-      {/* Bookings Table */}
-      <Card className="overflow-hidden border border-green-100 bg-white py-0 shadow-none dark:border-green-950 dark:bg-[#0f1c15]">
-        <Table>
-          <TableHeader className="bg-[#fafdfb] dark:bg-[#08110c]">
-            <TableRow className="border-green-100 hover:bg-transparent dark:border-green-950">
-              <TableHead className="px-3">Mã đơn</TableHead>
-              <TableHead className="px-3">Khách hàng</TableHead>
-              <TableHead className="px-3">Sân / Cơ sở</TableHead>
-              <TableHead className="px-3">Lịch chơi</TableHead>
-              <TableHead className="px-3 text-right">Tổng tiền</TableHead>
-              <TableHead className="px-3">Trạng thái</TableHead>
-              <TableHead className="px-3 text-right">Thao tác</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {bookingsQuery.isLoading ? (
-              Array.from({ length: 5 }).map((_, idx) => (
-                <TableRow key={idx} className="border-green-100/80 dark:border-green-950">
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="h-4 w-28" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="mt-1 h-3 w-24" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="mt-1 h-3 w-28" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="h-4 w-24" />
-                    <Skeleton className="mt-1 h-3 w-28" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="ml-auto h-4 w-20" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="h-5 w-24 rounded-full" />
-                  </TableCell>
-                  <TableCell className="px-3 py-3">
-                    <Skeleton className="ml-auto h-7 w-28" />
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : bookings.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                  Không tìm thấy đơn đặt sân nào phù hợp với bộ lọc hiện tại.
-                </TableCell>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="text-xs">Đơn &amp; Khách hàng</TableHead>
+                <TableHead className="text-xs">Sân &amp; Thời gian</TableHead>
+                <TableHead className="text-xs">Thanh toán</TableHead>
+                <TableHead className="text-right text-xs">Tổng tiền</TableHead>
+                <TableHead className="text-xs">Trạng thái</TableHead>
+                <TableHead className="text-right text-xs">Thao tác</TableHead>
               </TableRow>
-            ) : (
-              bookings.map((booking) => {
-                const statusMeta = BOOKING_STATUS_META[booking.status];
-                const nextStatuses = ADMIN_NEXT_STATUSES[booking.status];
-                const isRowMutating =
-                  statusMutation.isPending && statusMutation.variables?.bookingId === booking._id;
-                const facilityName = getFacilityName(booking);
-
-                return (
-                  <TableRow
-                    key={booking._id}
-                    data-testid="admin-booking-row"
-                    className="border-green-100/80 hover:bg-green-50/40 dark:border-green-950 dark:hover:bg-green-950/30"
-                  >
-                    <TableCell className="px-3 py-3 align-top">
-                      <span className="font-mono text-xs font-semibold text-green-700 dark:text-green-400">
-                        {booking.bookingCode}
-                      </span>
-                    </TableCell>
-
-                    <TableCell className="px-3 py-3 align-top">
-                      <p className="font-medium text-foreground">{booking.customerName}</p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {booking.customerPhone}
-                      </p>
-                    </TableCell>
-
-                    <TableCell className="max-w-52 px-3 py-3 align-top whitespace-normal">
-                      <p className="font-medium text-foreground">{getCourtName(booking)}</p>
-                      {facilityName && (
-                        <p className="text-xs text-muted-foreground">{facilityName}</p>
-                      )}
-                    </TableCell>
-
-                    <TableCell className="px-3 py-3 align-top tabular-nums">
-                      <p className="font-medium text-foreground">{formatDateVN(booking.date)}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {booking.startTime}–{booking.endTime} ({booking.durationHours}h)
-                      </p>
-                    </TableCell>
-
-                    <TableCell className="px-3 py-3 text-right align-top tabular-nums">
-                      <p className="font-semibold text-foreground">
-                        {formatVnd(booking.totalPrice)}
-                      </p>
-                      {booking.extras?.extrasTotal > 0 && (
-                        <p className="text-[11px] text-muted-foreground">
-                          +{formatVnd(booking.extras.extrasTotal)} PK
-                        </p>
-                      )}
-                    </TableCell>
-
-                    <TableCell className="px-3 py-3 align-top">
-                      <Badge
-                        variant="outline"
-                        className={cn("gap-1.5 font-medium", statusMeta.badgeClassName)}
-                      >
-                        <span className={cn("size-1.5 rounded-full", statusMeta.dotClassName)} />
-                        {statusMeta.label}
-                      </Badge>
-                      {booking.status === "CANCELLED" && booking.cancelReason?.trim() && (
-                        <p
-                          title={booking.cancelReason}
-                          className="mt-1 max-w-36 truncate text-[11px] text-muted-foreground"
-                        >
-                          {booking.cancelReason}
-                        </p>
-                      )}
-                    </TableCell>
-
-                    <TableCell className="px-3 py-3 text-right align-top">
-                      {nextStatuses.length === 0 ? (
-                        <span className="text-xs text-muted-foreground">Đã đóng</span>
-                      ) : (
-                        <div className="flex items-center justify-end gap-1.5">
-                          {nextStatuses.includes("CONFIRMED") && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              data-testid="admin-approve-btn"
-                              disabled={isRowMutating}
-                              onClick={() => handleDirectTransition(booking._id, "CONFIRMED")}
-                              className="bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
-                            >
-                              {isRowMutating &&
-                              statusMutation.variables?.status === "CONFIRMED" ? (
-                                <Loader2 className="size-3 animate-spin" />
-                              ) : (
-                                <Check className="size-3" />
-                              )}
-                              Duyệt
-                            </Button>
-                          )}
-
-                          {nextStatuses.includes("COMPLETED") && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              data-testid="admin-complete-btn"
-                              disabled={isRowMutating}
-                              onClick={() => handleDirectTransition(booking._id, "COMPLETED")}
-                              className="bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400"
-                            >
-                              {isRowMutating &&
-                              statusMutation.variables?.status === "COMPLETED" ? (
-                                <Loader2 className="size-3 animate-spin" />
-                              ) : (
-                                <CheckCheck className="size-3" />
-                              )}
-                              Hoàn thành
-                            </Button>
-                          )}
-
-                          {nextStatuses.includes("CANCELLED") && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="destructive"
-                              data-testid="admin-cancel-btn"
-                              disabled={isRowMutating}
-                              onClick={() => handleOpenCancelDialog(booking)}
-                            >
-                              <XCircle className="size-3" />
-                              Hủy
-                            </Button>
-                          )}
-                        </div>
-                      )}
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell colSpan={6}>
+                      <Skeleton className="h-9 w-full" />
                     </TableCell>
                   </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </Card>
+                ))
+              ) : bookings.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
+                    Không có đơn đặt sân nào khớp bộ lọc hiện tại.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                bookings.map((booking) => {
+                  const meta = BOOKING_STATUS_META[booking.status];
+                  const payMeta = getPaymentMeta(booking.paymentStatus);
+                  const nextStatuses = ADMIN_NEXT_STATUSES[booking.status];
+
+                  return (
+                    <TableRow
+                      key={booking._id}
+                      data-testid="admin-booking-row"
+                      onClick={() => setDetailBooking(booking)}
+                      className="cursor-pointer transition hover:bg-muted/30"
+                    >
+                      <TableCell>
+                        <div className="font-mono text-xs font-semibold text-foreground">
+                          {booking.bookingCode}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {booking.customerName} · {booking.customerPhone}
+                        </div>
+                      </TableCell>
+
+                      <TableCell>
+                        <div className="text-xs font-medium text-foreground">
+                          {getCourtName(booking)}
+                        </div>
+                        <div className="text-xs tabular-nums text-muted-foreground">
+                          {formatDateVN(booking.date)} · {booking.startTime}–{booking.endTime} (
+                          {booking.durationHours}h)
+                        </div>
+                      </TableCell>
+
+                      <TableCell>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1.5 text-xs font-medium",
+                            payMeta.textClass
+                          )}
+                        >
+                          <span className={cn("size-1.5 rounded-full", payMeta.dotClass)} />
+                          {payMeta.label}
+                        </span>
+                      </TableCell>
+
+                      <TableCell className="text-right text-xs font-semibold tabular-nums text-foreground">
+                        {formatVnd(booking.totalPrice)}
+                      </TableCell>
+
+                      <TableCell>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <span className={cn("size-1.5 rounded-full", meta.dotClassName)} />
+                          {meta.label}
+                        </span>
+                      </TableCell>
+
+                      <TableCell
+                        className="text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {nextStatuses.length === 0 ? (
+                          <span className="text-xs text-muted-foreground">Đã đóng</span>
+                        ) : (
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {nextStatuses.includes("CONFIRMED") && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 gap-1 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                                disabled={Boolean(pendingActionKey)}
+                                data-testid="admin-confirm-btn"
+                                onClick={() =>
+                                  statusMutation.mutate({ id: booking._id, status: "CONFIRMED" })
+                                }
+                              >
+                                {pendingActionKey === `${booking._id}:CONFIRMED` ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <Check className="size-3" />
+                                )}
+                                Duyệt
+                              </Button>
+                            )}
+                            {nextStatuses.includes("COMPLETED") && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 gap-1 px-2.5 text-xs text-emerald-700 dark:text-emerald-400"
+                                disabled={Boolean(pendingActionKey)}
+                                data-testid="admin-complete-btn"
+                                onClick={() =>
+                                  statusMutation.mutate({ id: booking._id, status: "COMPLETED" })
+                                }
+                              >
+                                {pendingActionKey === `${booking._id}:COMPLETED` ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <CheckCheck className="size-3" />
+                                )}
+                                Hoàn thành
+                              </Button>
+                            )}
+                            {nextStatuses.includes("CANCELLED") && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                disabled={Boolean(pendingActionKey)}
+                                data-testid="admin-cancel-btn"
+                                onClick={() => {
+                                  setCancelTarget(booking);
+                                  setCancelReason("");
+                                }}
+                              >
+                                <X className="size-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
 
       {/* Pagination */}
-      {pagination && pagination.total > 0 && (
-        <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-green-100 bg-[#fafdfb] px-4 py-3 text-xs text-muted-foreground sm:flex-row dark:border-green-950 dark:bg-[#08110c]">
-          <span className="tabular-nums">
-            Trang <strong className="text-foreground">{pagination.page}</strong> /{" "}
-            <strong className="text-foreground">{totalPages}</strong> · Tổng{" "}
-            <strong className="text-foreground">{pagination.total}</strong> đơn
+      {pagination && pagination.totalPages > 1 && (
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>
+            Trang {pagination.page} / {pagination.totalPages} ({pagination.total} đơn)
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
-              variant="outline"
               size="sm"
+              variant="outline"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="border-green-200 bg-white dark:border-green-900 dark:bg-[#0f1c15]"
+              className="h-8 gap-1 text-xs"
             >
-              <ChevronLeft className="size-4" />
-              Trang trước
+              <ChevronLeft className="size-3.5" />
+              Trước
             </Button>
             <Button
               type="button"
-              variant="outline"
               size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="border-green-200 bg-white dark:border-green-900 dark:bg-[#0f1c15]"
+              variant="outline"
+              disabled={page >= pagination.totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="h-8 gap-1 text-xs"
             >
-              Trang sau
-              <ChevronRight className="size-4" />
+              Sau
+              <ChevronRight className="size-3.5" />
             </Button>
           </div>
         </div>
       )}
 
-      {/* Admin Cancel Confirmation AlertDialog */}
-      <AlertDialog open={Boolean(cancelTarget)} onOpenChange={handleCloseCancelDialog}>
-        <AlertDialogContent className="border border-green-100 bg-white sm:max-w-md dark:border-green-950 dark:bg-[#0f1c15]">
+      {/* Slide-over Sheet for Full Booking Detail */}
+      <Sheet
+        open={Boolean(detailBooking)}
+        onOpenChange={(open) => {
+          if (!open) setDetailBooking(null);
+        }}
+      >
+        <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+          {detailBooking && (() => {
+            const meta = BOOKING_STATUS_META[detailBooking.status];
+            const payMeta = getPaymentMeta(detailBooking.paymentStatus);
+            const nextStatuses = ADMIN_NEXT_STATUSES[detailBooking.status];
+
+            return (
+              <>
+                <SheetHeader>
+                  <SheetTitle className="font-mono text-base">
+                    {detailBooking.bookingCode}
+                  </SheetTitle>
+                  <SheetDescription>
+                    {getCourtName(detailBooking)}
+                    {getFacilityName(detailBooking) ? ` · ${getFacilityName(detailBooking)}` : ""}
+                  </SheetDescription>
+                </SheetHeader>
+
+                <div className="mt-6 space-y-5 px-4 pb-6 text-sm">
+                  <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-3.5 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <span className={cn("size-2 rounded-full", meta.dotClassName)} />
+                      {meta.label}
+                    </span>
+                    <span className={cn("inline-flex items-center gap-1.5 text-xs font-semibold", payMeta.textClass)}>
+                      <span className={cn("size-2 rounded-full", payMeta.dotClass)} />
+                      {payMeta.label}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-border/70 text-xs">
+                    <div className="flex justify-between py-2.5">
+                      <span className="text-muted-foreground">Khách hàng</span>
+                      <span className="font-medium text-foreground">{detailBooking.customerName}</span>
+                    </div>
+                    <div className="flex justify-between py-2.5">
+                      <span className="text-muted-foreground">Số điện thoại</span>
+                      <span className="font-medium tabular-nums text-foreground">
+                        {detailBooking.customerPhone}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-2.5">
+                      <span className="text-muted-foreground">Ngày &amp; giờ chơi</span>
+                      <span className="font-medium tabular-nums text-foreground">
+                        {formatDateVN(detailBooking.date)} · {detailBooking.startTime}–
+                        {detailBooking.endTime} ({detailBooking.durationHours}h)
+                      </span>
+                    </div>
+                    {detailBooking.paymentRef && (
+                      <div className="flex justify-between py-2.5">
+                        <span className="text-muted-foreground">Mã giao dịch</span>
+                        <span className="font-mono font-medium text-foreground">
+                          {detailBooking.paymentRef}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between py-2.5">
+                      <span className="text-muted-foreground">Tiền sân</span>
+                      <span className="tabular-nums">{formatVnd(detailBooking.courtPrice)}</span>
+                    </div>
+                    {detailBooking.discountAmount > 0 && (
+                      <div className="flex justify-between py-2.5 text-emerald-700 dark:text-emerald-400">
+                        <span>Giảm giá ≥ 2h</span>
+                        <span className="tabular-nums">-{formatVnd(detailBooking.discountAmount)}</span>
+                      </div>
+                    )}
+                    {(detailBooking.extras?.extrasTotal ?? 0) > 0 && (
+                      <div className="flex justify-between py-2.5">
+                        <span className="text-muted-foreground">
+                          Phụ kiện ({detailBooking.extras.racketCount} vợt,{" "}
+                          {detailBooking.extras.shuttlecockTubes} cầu)
+                        </span>
+                        <span className="tabular-nums">
+                          {formatVnd(detailBooking.extras.extrasTotal)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-baseline justify-between py-3 text-sm font-bold">
+                      <span>Tổng cộng</span>
+                      <span className="text-lg tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatVnd(detailBooking.totalPrice)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {detailBooking.note && (
+                    <div className="rounded-lg bg-muted/40 p-3 text-xs">
+                      <p className="font-semibold text-muted-foreground">Ghi chú khách</p>
+                      <p className="mt-1 text-foreground">{detailBooking.note}</p>
+                    </div>
+                  )}
+
+                  {detailBooking.cancelReason && (
+                    <div className="rounded-lg bg-destructive/10 p-3 text-xs text-destructive">
+                      <p className="font-semibold">Lý do hủy</p>
+                      <p className="mt-1">{detailBooking.cancelReason}</p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full gap-1.5"
+                      onClick={() => printBookingReceiptPdf(detailBooking)}
+                    >
+                      <FileText className="size-3.5" />
+                      In phiếu đặt sân (PDF)
+                    </Button>
+                    {nextStatuses.includes("CONFIRMED") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                        disabled={Boolean(pendingActionKey)}
+                        onClick={() =>
+                          statusMutation.mutate({ id: detailBooking._id, status: "CONFIRMED" })
+                        }
+                      >
+                        <Check className="size-3.5" />
+                        Duyệt đơn
+                      </Button>
+                    )}
+                    {nextStatuses.includes("COMPLETED") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                        disabled={Boolean(pendingActionKey)}
+                        onClick={() =>
+                          statusMutation.mutate({ id: detailBooking._id, status: "COMPLETED" })
+                        }
+                      >
+                        <CheckCheck className="size-3.5" />
+                        Đánh dấu hoàn thành
+                      </Button>
+                    )}
+                    {nextStatuses.includes("CANCELLED") && (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="w-full"
+                        disabled={Boolean(pendingActionKey)}
+                        onClick={() => {
+                          setCancelTarget(detailBooking);
+                          setCancelReason("");
+                        }}
+                      >
+                        Hủy đơn đặt sân
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </SheetContent>
+      </Sheet>
+
+      {/* Admin Cancel Confirmation Dialog */}
+      <AlertDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open && !statusMutation.isPending) setCancelTarget(null);
+        }}
+      >
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Hủy đơn đặt sân này?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-1.5 text-sm text-muted-foreground">
-                {cancelTarget && (
-                  <p>
-                    Đơn{" "}
-                    <span className="font-mono font-semibold text-foreground">
-                      {cancelTarget.bookingCode}
-                    </span>{" "}
-                    của <strong className="text-foreground">{cancelTarget.customerName}</strong> (
-                    {formatDateVN(cancelTarget.date)} · {cancelTarget.startTime}–
-                    {cancelTarget.endTime}) sẽ chuyển sang trạng thái{" "}
-                    <strong className="text-destructive">Đã hủy</strong> và giải phóng khung giờ.
-                  </p>
-                )}
-              </div>
+            <AlertDialogTitle>Hủy đơn đặt sân?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Đơn{" "}
+              <span className="font-mono font-semibold text-foreground">
+                {cancelTarget?.bookingCode}
+              </span>{" "}
+              sẽ chuyển sang trạng thái Đã hủy và mở lại khung giờ cho khách khác.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="admin-cancel-reason" className="text-xs font-medium">
-              Lý do hủy (tùy chọn)
+          <div className="space-y-1.5 py-1">
+            <Label htmlFor="admin-cancel-reason" className="text-xs">
+              Lý do hủy (tuỳ chọn)
             </Label>
             <Textarea
               id="admin-cancel-reason"
-              rows={3}
-              maxLength={MAX_CANCEL_REASON_LEN}
-              value={cancelReasonInput}
-              onChange={(e) => setCancelReasonInput(e.target.value)}
-              placeholder="VD: Khách báo hủy qua điện thoại, sân bảo trì đột xuất..."
-              className="resize-none border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]"
+              rows={2}
+              maxLength={300}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="VD: Sân bảo trì khẩn cấp..."
             />
-            <p className="text-right text-[11px] tabular-nums text-muted-foreground">
-              {cancelReasonInput.length}/{MAX_CANCEL_REASON_LEN}
-            </p>
           </div>
 
           <AlertDialogFooter>
-            <AlertDialogCancel>Đóng</AlertDialogCancel>
-            <AlertDialogAction
+            <AlertDialogCancel disabled={statusMutation.isPending}>Đóng</AlertDialogCancel>
+            <Button
+              type="button"
               variant="destructive"
-              data-testid="admin-confirm-cancel-btn"
               disabled={statusMutation.isPending}
-              onClick={handleConfirmCancel}
+              data-testid="admin-confirm-cancel-btn"
+              onClick={() => {
+                if (!cancelTarget) return;
+                statusMutation.mutate({
+                  id: cancelTarget._id,
+                  status: "CANCELLED",
+                  reason: cancelReason.trim() || undefined,
+                });
+              }}
             >
-              Xác nhận hủy đơn
-            </AlertDialogAction>
+              {statusMutation.isPending && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+              Xác nhận hủy
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
