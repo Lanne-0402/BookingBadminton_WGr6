@@ -14,7 +14,6 @@ import {
   ChevronDown,
   Clock,
   FileText,
-  Flame,
   Loader2,
   Lock,
   LogIn,
@@ -60,7 +59,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { BorderBeam } from "@/components/ui/border-beam";
 import { cn } from "@/lib/utils";
 
 export interface BookingWidgetProps {
@@ -475,7 +473,7 @@ export default function BookingWidget({
           <div className="divide-y divide-border/70 px-5 text-sm">
             <div className="flex items-center justify-between py-3">
               <span className="text-muted-foreground">Tổng thanh toán</span>
-              <span className="text-lg font-bold tabular-nums text-foreground">
+              <span className="font-mono text-lg font-medium tabular-nums text-foreground">
                 {formatVnd(createdBooking.totalPrice)}
               </span>
             </div>
@@ -552,33 +550,32 @@ export default function BookingWidget({
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-      {/* Header: Pricing Focal Point + Live SSE dot */}
-      <div className="border-b border-border/80 px-5 py-4">
-        <div className="flex items-start justify-between gap-3">
+      {/* Header: Quiet chrome + clear court pricing */}
+      <div className="border-b border-border px-5 py-4">
+        <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-medium text-muted-foreground">{courtName}</p>
-            <div className="mt-0.5 flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
+            <p className="text-xs text-muted-foreground">{courtName}</p>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="font-mono text-2xl font-medium tracking-[-0.02em] tabular-nums text-foreground">
                 {formatVnd(pricePerHour)}
               </span>
               <span className="text-xs text-muted-foreground">/ giờ</span>
               <span className="text-xs text-muted-foreground">·</span>
-              <span className="inline-flex items-center gap-0.5 text-xs font-medium tabular-nums text-amber-600 dark:text-amber-400">
-                <Flame className="size-3" />
-                {formatVnd(peakPricePerHour)} cao điểm
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                Cao điểm {formatVnd(peakPricePerHour)}
               </span>
             </div>
           </div>
 
           <div className="flex flex-col items-end gap-1">
             {isMaintenance ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                <Wrench className="size-3" />
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                <Wrench className="size-3.5" strokeWidth={1.5} />
                 Bảo trì
               </span>
             ) : (
               <span
-                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
                 title={liveConnected ? "Đang đồng bộ trực tiếp qua SSE" : "Cập nhật tự động"}
               >
                 <span
@@ -590,8 +587,8 @@ export default function BookingWidget({
                 {liveConnected ? "Trực tiếp" : `${effectiveOpenTime}–${effectiveCloseTime}`}
               </span>
             )}
-            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-              Giảm 10% khi đặt ≥ 2h
+            <span className="text-xs text-emerald-700 dark:text-emerald-400">
+              Giảm 10% từ 2 giờ
             </span>
           </div>
         </div>
@@ -613,8 +610,8 @@ export default function BookingWidget({
         {/* Section 1: Quick 7-day strip + native date picker */}
         <div className="space-y-3 p-5">
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="booking-date" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              1. Chọn ngày
+            <Label htmlFor="booking-date" className="text-sm font-medium text-foreground">
+              Chọn ngày
             </Label>
             <Input
               id="booking-date"
@@ -625,11 +622,11 @@ export default function BookingWidget({
               disabled={isMaintenance}
               onChange={(e) => handleDateChange(e.target.value)}
               data-testid="booking-date-input"
-              className="h-7 w-auto border-border/80 px-2 text-xs tabular-nums"
+              className="h-8 w-auto border-border px-2 font-mono text-xs tabular-nums"
             />
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-1.5">
             {quickDates.map((d, idx) => {
               const chip = formatShortDayChip(d, idx);
               const active = d === selectedDate;
@@ -640,21 +637,21 @@ export default function BookingWidget({
                   disabled={isMaintenance}
                   onClick={() => handleDateChange(d)}
                   className={cn(
-                    "flex flex-col items-center rounded-lg border py-1.5 text-center transition active:scale-[0.97]",
+                    "flex flex-col items-center rounded-lg border py-2 text-center transition-[background-color,border-color,transform] duration-150 active:scale-[0.97]",
                     active
-                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      ? "border-emerald-700 bg-emerald-700 text-white"
                       : "border-transparent bg-muted/50 text-foreground hover:border-border hover:bg-muted"
                   )}
                 >
                   <span
                     className={cn(
-                      "text-[10px] font-medium",
-                      active ? "text-emerald-50" : "text-muted-foreground"
+                      "text-xs",
+                      active ? "text-emerald-100" : "text-muted-foreground"
                     )}
                   >
                     {idx === 0 ? "Nay" : chip.weekday}
                   </span>
-                  <span className="mt-0.5 text-xs font-semibold tabular-nums">
+                  <span className="mt-0.5 font-mono text-xs font-medium tabular-nums">
                     {chip.dayMonth.split("/")[0]}
                   </span>
                 </button>
@@ -664,14 +661,14 @@ export default function BookingWidget({
         </div>
 
         {/* Section 2: Grouped Time Slots */}
-        <div className="space-y-3.5 p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              2. Chọn khung giờ (1–{MAX_BOOKING_HOURS}h)
+        <div className="space-y-4 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium text-foreground">
+              Chọn khung giờ (1–{MAX_BOOKING_HOURS}h)
             </span>
             {selectionRange && (
-              <span className="text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                {selectionRange.startTime} – {selectionRange.endTime} ({selectionRange.durationHours}h)
+              <span className="font-mono text-xs font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
+                {selectionRange.startTime}–{selectionRange.endTime} ({selectionRange.durationHours}h)
               </span>
             )}
           </div>
@@ -694,14 +691,14 @@ export default function BookingWidget({
               </AlertDescription>
             </Alert>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {slotGroups.map((group) => (
-                <div key={group.key} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div key={group.key} className="space-y-2">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span className="font-medium text-foreground/80">{group.label}</span>
-                    <span className="tabular-nums">{group.sub}</span>
+                    <span className="font-mono tabular-nums">{group.sub}</span>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-4 gap-2">
                     {group.items.map((slot) => {
                       const isSelected = selectedHours.includes(slot.startTime);
                       const selectable = !isMaintenance && isSlotSelectable(slot);
@@ -719,15 +716,15 @@ export default function BookingWidget({
                           data-testid={`slot-btn-${slot.startTime}`}
                           title={`${slot.startTime} — ${formatVnd(slot.price)}${slot.isPeak ? " (Cao điểm)" : ""}`}
                           className={cn(
-                            "relative flex flex-col items-center justify-center rounded-md border py-1.5 text-center transition active:scale-[0.97]",
+                            "flex flex-col items-center justify-center rounded-lg border py-2 text-center transition-[background-color,border-color,transform] duration-150 active:scale-[0.97]",
                             isSelected &&
-                              "border-emerald-600 bg-emerald-600 text-white shadow-2xs",
+                              "border-emerald-700 bg-emerald-700 text-white",
                             !isSelected &&
                               isHeldByMe &&
                               "border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200",
                             !isSelected &&
                               slot.status === "available" &&
-                              "border-border bg-background text-foreground hover:border-emerald-500/70 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20",
+                              "border-border bg-background text-foreground hover:border-emerald-600/60 hover:bg-muted/40",
                             isHeldByOther &&
                               "cursor-not-allowed border-amber-200/70 bg-amber-50/40 text-amber-700/70 dark:border-amber-900/50 dark:bg-amber-950/20",
                             isBooked &&
@@ -736,21 +733,21 @@ export default function BookingWidget({
                               "cursor-not-allowed border-transparent bg-muted/30 text-muted-foreground/40"
                           )}
                         >
-                          <span className="text-xs font-semibold tabular-nums leading-tight">
+                          <span className="font-mono text-xs font-medium tabular-nums leading-tight">
                             {slot.startTime}
                           </span>
                           <span
                             className={cn(
-                              "text-[10px] tabular-nums leading-tight",
+                              "mt-0.5 font-mono text-xs tabular-nums leading-tight",
                               isSelected ? "text-emerald-100" : "text-muted-foreground"
                             )}
                           >
                             {isBooked
-                              ? "Đã đặt"
+                              ? "Kín"
                               : isHeldByOther
-                                ? "Đang giữ"
+                                ? "Giữ"
                                 : isHeldByMe
-                                  ? "Đang giữ"
+                                  ? "Giữ"
                                   : `${Math.round(slot.price / 1000)}k`}
                           </span>
                         </button>
@@ -760,8 +757,8 @@ export default function BookingWidget({
                 </div>
               ))}
 
-              {/* Simplified 3-state legend */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-muted-foreground">
+              {/* Simplified legend */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="size-2 rounded-full border border-border bg-background" />
                   Trống
@@ -785,62 +782,63 @@ export default function BookingWidget({
 
         {/* Section 3: Collapsible Extras (keeps widget compact by default) */}
         <Collapsible open={extrasOpen || extrasCount > 0} onOpenChange={setExtrasOpen}>
-          <div className="px-5 py-3">
+          <div className="px-5 py-4">
             <CollapsibleTrigger asChild>
               <button
                 type="button"
-                className="flex w-full items-center justify-between text-left text-xs font-medium text-foreground hover:text-emerald-700"
+                className="flex w-full items-center justify-between text-left text-sm font-medium text-foreground hover:text-emerald-700"
               >
                 <span>
-                  Thuê thêm vợt / ống cầu
+                  Thuê thêm vợt hoặc ống cầu
                   {extrasCount > 0 && (
-                    <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                      {extrasCount} món
+                    <span className="ml-2 font-mono text-xs text-emerald-700 dark:text-emerald-400">
+                      ({extrasCount})
                     </span>
                   )}
                 </span>
                 <ChevronDown
                   className={cn(
-                    "size-4 text-muted-foreground transition-transform",
+                    "size-4 text-muted-foreground transition-transform duration-150",
                     (extrasOpen || extrasCount > 0) && "rotate-180"
                   )}
+                  strokeWidth={1.5}
                 />
               </button>
             </CollapsibleTrigger>
 
-            <CollapsibleContent className="space-y-2.5 pt-3">
+            <CollapsibleContent className="space-y-3 pt-3">
               <div className="flex items-center justify-between text-sm">
                 <div>
                   <p className="text-xs font-medium text-foreground">Thuê vợt cầu lông</p>
-                  <p className="text-[11px] text-muted-foreground">25.000đ / cây</p>
+                  <p className="font-mono text-xs text-muted-foreground">25.000đ / cây</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="size-7"
+                    className="size-8"
                     disabled={racketCount <= 0 || isMaintenance}
                     onClick={() => setRacketCount((v) => Math.max(0, v - 1))}
                     data-testid="racket-dec"
                     aria-label="Giảm số lượng vợt"
                   >
-                    <Minus className="size-3" />
+                    <Minus className="size-3.5" strokeWidth={1.5} />
                   </Button>
-                  <span className="w-5 text-center text-xs font-semibold tabular-nums">
+                  <span className="w-6 text-center font-mono text-xs font-medium tabular-nums">
                     {racketCount}
                   </span>
                   <Button
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="size-7"
+                    className="size-8"
                     disabled={racketCount >= 10 || isMaintenance}
                     onClick={() => setRacketCount((v) => Math.min(10, v + 1))}
                     data-testid="racket-inc"
                     aria-label="Tăng số lượng vợt"
                   >
-                    <Plus className="size-3" />
+                    <Plus className="size-3.5" strokeWidth={1.5} />
                   </Button>
                 </div>
               </div>
@@ -848,35 +846,35 @@ export default function BookingWidget({
               <div className="flex items-center justify-between text-sm">
                 <div>
                   <p className="text-xs font-medium text-foreground">Ống cầu lông</p>
-                  <p className="text-[11px] text-muted-foreground">220.000đ / ống</p>
+                  <p className="font-mono text-xs text-muted-foreground">220.000đ / ống</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="size-7"
+                    className="size-8"
                     disabled={shuttlecockTubes <= 0 || isMaintenance}
                     onClick={() => setShuttlecockTubes((v) => Math.max(0, v - 1))}
                     data-testid="tube-dec"
                     aria-label="Giảm số lượng ống cầu"
                   >
-                    <Minus className="size-3" />
+                    <Minus className="size-3.5" strokeWidth={1.5} />
                   </Button>
-                  <span className="w-5 text-center text-xs font-semibold tabular-nums">
+                  <span className="w-6 text-center font-mono text-xs font-medium tabular-nums">
                     {shuttlecockTubes}
                   </span>
                   <Button
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="size-7"
+                    className="size-8"
                     disabled={shuttlecockTubes >= 10 || isMaintenance}
                     onClick={() => setShuttlecockTubes((v) => Math.min(10, v + 1))}
                     data-testid="tube-inc"
                     aria-label="Tăng số lượng ống cầu"
                   >
-                    <Plus className="size-3" />
+                    <Plus className="size-3.5" strokeWidth={1.5} />
                   </Button>
                 </div>
               </div>
@@ -914,11 +912,11 @@ export default function BookingWidget({
                   </span>
                 </div>
               )}
-              <div className="flex items-baseline justify-between border-t border-border/70 pt-2">
-                <span className="text-sm font-semibold text-foreground">Tổng cộng</span>
+              <div className="flex items-baseline justify-between border-t border-border/70 pt-3">
+                <span className="text-sm font-medium text-foreground">Tổng cộng</span>
                 <span
                   className={cn(
-                    "text-xl font-bold tabular-nums text-foreground",
+                    "font-mono text-xl font-medium tabular-nums text-foreground",
                     quoteFetching && "opacity-60"
                   )}
                   data-testid="booking-total-price"
@@ -932,37 +930,31 @@ export default function BookingWidget({
           {!isMaintenance && (
             <>
               {!user ? (
-                <Button asChild variant="outline" className="w-full gap-1.5">
+                <Button asChild variant="outline" className="w-full gap-2">
                   <Link href="/login">
-                    <LogIn className="size-4" />
-                    Đăng nhập để giữ chỗ &amp; đặt sân
+                    <LogIn className="size-4 text-muted-foreground" strokeWidth={1.5} />
+                    Đăng nhập để giữ chỗ và đặt sân
                   </Link>
                 </Button>
               ) : !selectionRange ? (
                 <p className="text-center text-xs text-muted-foreground">
-                  Chạm vào khung giờ trống ở trên để bắt đầu đặt sân.
+                  Chạm khung giờ trống ở trên để bắt đầu đặt sân
                 </p>
               ) : (
                 <>
-                  {/* Active 5-minute Hold Strip — THE ONLY BorderBeam on this widget */}
+                  {/* Active 5-minute Hold Strip — clean surface + hairline, zero neon border */}
                   {holdEnabled && activeHold && (
-                    <div className="relative overflow-hidden rounded-lg border border-emerald-500/40 bg-emerald-50/60 p-3 dark:bg-emerald-950/30">
-                      <BorderBeam
-                        size={72}
-                        duration={6}
-                        colorFrom="#16a34a"
-                        colorTo="#10b981"
-                      />
+                    <div className="rounded-lg border border-emerald-600/30 bg-emerald-50/50 p-3 dark:bg-emerald-950/20">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <Clock className="size-4 text-emerald-700 dark:text-emerald-400" />
-                          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                            Đang khóa sân {activeHold.startTime}–{activeHold.endTime}
+                          <Clock className="size-4 text-emerald-700 dark:text-emerald-400" strokeWidth={1.5} />
+                          <span className="text-xs font-medium text-foreground">
+                            Đang giữ chỗ {activeHold.startTime}–{activeHold.endTime}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           <span
-                            className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300"
+                            className="font-mono text-sm font-medium tabular-nums text-emerald-700 dark:text-emerald-400"
                             data-testid="hold-countdown"
                           >
                             {formatCountdown(remainingMs)}
@@ -971,9 +963,9 @@ export default function BookingWidget({
                             type="button"
                             onClick={() => void releaseHoldBestEffort(activeHold, true)}
                             aria-label="Hủy giữ chỗ"
-                            className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                            className="rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                           >
-                            <X className="size-3.5" />
+                            <X className="size-3.5" strokeWidth={1.5} />
                           </button>
                         </div>
                       </div>
@@ -1013,7 +1005,7 @@ export default function BookingWidget({
                             className="h-9 text-sm"
                           />
                           {errors.customerName && (
-                            <p className="text-[11px] text-destructive">
+                            <p className="text-xs text-destructive">
                               {errors.customerName.message}
                             </p>
                           )}
@@ -1027,10 +1019,10 @@ export default function BookingWidget({
                             placeholder="0912345678"
                             {...register("customerPhone")}
                             data-testid="customer-phone-input"
-                            className="h-9 text-sm tabular-nums"
+                            className="h-9 font-mono text-sm tabular-nums"
                           />
                           {errors.customerPhone && (
-                            <p className="text-[11px] text-destructive">
+                            <p className="text-xs text-destructive">
                               {errors.customerPhone.message}
                             </p>
                           )}
@@ -1045,12 +1037,12 @@ export default function BookingWidget({
                           id="bookingNote"
                           rows={2}
                           maxLength={300}
-                          placeholder="VD: Cho mượn 2 vợt nhẹ..."
+                          placeholder="Ghi chú cho chủ sân"
                           {...register("note")}
                           className="text-sm"
                         />
                         {errors.note && (
-                          <p className="text-[11px] text-destructive">{errors.note.message}</p>
+                          <p className="text-xs text-destructive">{errors.note.message}</p>
                         )}
                       </div>
 
