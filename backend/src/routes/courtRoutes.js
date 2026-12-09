@@ -3,7 +3,7 @@ const courtController = require("../controllers/courtController");
 const bookingController = require("../controllers/bookingController");
 const { authenticate, authorize } = require("../middlewares/auth");
 const { optionalAuthenticate } = require("../middlewares/optionalAuth");
-const { validateSlotsQuery } = require("../validators/bookingValidator");
+const { validateSlotsQuery, validateSlotStreamQuery } = require("../validators/bookingValidator");
 
 /**
  * @swagger
@@ -68,7 +68,11 @@ router.get(
  *       200:
  *         description: Luồng text/event-stream
  */
-router.get("/:courtId/slots/stream", bookingController.streamCourtSlots);
+router.get(
+  "/:courtId/slots/stream",
+  validateSlotStreamQuery,
+  bookingController.streamCourtSlots
+);
 
 router.get("/:slug", courtController.getCourtBySlug);
 

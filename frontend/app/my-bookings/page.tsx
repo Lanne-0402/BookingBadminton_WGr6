@@ -96,8 +96,12 @@ export default function MyBookingsPage() {
   // Optimistic Cancel backed by Next.js Server Action
   const cancelMutation = useMutation({
     mutationFn: async ({ id, reason }: { id: string; reason?: string }) => {
+      const hasAuthCookie =
+        typeof document !== "undefined" && document.cookie.includes("sb_access_token=");
       const token =
-        typeof window !== "undefined" ? localStorage.getItem("accessToken") || undefined : undefined;
+        !hasAuthCookie && typeof window !== "undefined"
+          ? localStorage.getItem("accessToken") || undefined
+          : undefined;
       const result = await cancelBookingServerAction({
         bookingId: id,
         cancelReason: reason,

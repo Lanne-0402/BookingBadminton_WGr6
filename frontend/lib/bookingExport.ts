@@ -2,7 +2,11 @@ import type { Booking, StatsOverview } from "@/types";
 import { BOOKING_STATUS_META, formatDateVN, formatVnd } from "@/lib/bookingFormat";
 
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const str = String(value ?? "");
+  let str = String(value ?? "");
+  // Guard against spreadsheet formula injection (CWE-1236)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

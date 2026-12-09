@@ -13,13 +13,14 @@ interface ActionResult<T> {
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
 
 async function resolveBearerToken(explicitToken?: string): Promise<string | null> {
-  if (explicitToken && explicitToken.trim()) return explicitToken.trim();
   const store = await cookies();
-  return (
-    store.get("boobad_access_token")?.value ||
+  const fromCookie =
+    store.get("sb_access_token")?.value ||
     store.get("accessToken")?.value ||
-    null
-  );
+    null;
+  if (fromCookie) return decodeURIComponent(fromCookie);
+  if (explicitToken && explicitToken.trim()) return explicitToken.trim();
+  return null;
 }
 
 async function callBackend<T>(

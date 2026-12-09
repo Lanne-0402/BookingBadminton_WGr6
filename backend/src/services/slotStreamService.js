@@ -2,6 +2,7 @@
 const { EventEmitter } = require("events");
 
 const HEARTBEAT_MS = 25_000;
+const DEFAULT_MAX_CONNECTIONS = 200;
 
 /**
  * @typedef {{
@@ -12,9 +13,14 @@ const HEARTBEAT_MS = 25_000;
  * }} SlotChangeEvent
  */
 
-const createSlotStreamService = () => {
+/**
+ * @param {{ maxConnections?: number }} [options]
+ */
+const createSlotStreamService = (options = {}) => {
+  const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const emitter = new EventEmitter();
-  emitter.setMaxListeners(200);
+  emitter.setMaxListeners(maxConnections + 20);
+  let activeConnections = 0;
 
   /**
    * Publish a slot availability change for a court (or "*" for global hold release).
@@ -53,6 +59,14 @@ const createSlotStreamService = () => {
    * @param {{ courtId: string, date?: string }} params
    */
   const openCourtSlotStream = (req, res, { courtId, date }) => {
+    if (activeConnections >= maxConnections) {
+      return res.status(503).json({
+        success: false,
+        message: "Máy chủ đang đạt giới hạn kết nối trực tiếp, vui lòng thử lại sau",
+      });
+    }
+
+    activeConnections += 1;
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
@@ -80,18 +94,23 @@ const createSlotStreamService = () => {
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      activeConnections = Math.max(0, activeConnections - 1);
       clearInterval(heartbeat);
       unsubscribe();
     };
 
     req.on("close", cleanup);
     res.on("close", cleanup);
+    return undefined;
   };
+
+  const getActiveConnectionCount = () => activeConnections;
 
   return {
     emitSlotChange,
     subscribeCourtSlots,
     openCourtSlotStream,
+    getActiveConnectionCount,
   };
 };
 
