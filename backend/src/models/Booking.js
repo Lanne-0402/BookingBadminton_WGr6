@@ -92,6 +92,24 @@ const BookingSchema = new mongoose.Schema(
       enum: ["PENDING", "CONFIRMED", "COMPLETED", "CANCELLED"],
       default: "PENDING",
     },
+    paymentStatus: {
+      type: String,
+      enum: ["UNPAID", "PAID", "REFUNDED"],
+      default: "UNPAID",
+    },
+    paymentMethod: {
+      type: String,
+      enum: ["VIETQR", "CASH"],
+      default: "VIETQR",
+    },
+    paidAt: {
+      type: Date,
+      default: null,
+    },
+    paymentRef: {
+      type: String,
+      default: "",
+    },
     note: {
       type: String,
       default: "",

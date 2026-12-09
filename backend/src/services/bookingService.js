@@ -511,9 +511,15 @@ const createBookingService = (options = {}) => {
       throw httpError(409, "Chỉ được hủy lịch trước giờ chơi tối thiểu 2 tiếng");
     }
 
+    /** @type {Record<string, unknown>} */
+    const cancelSet = { status: "CANCELLED", cancelReason };
+    if (existing.paymentStatus === "PAID") {
+      cancelSet.paymentStatus = "REFUNDED";
+    }
+
     const updated = await Booking.findOneAndUpdate(
       { _id: bookingId, userId, status: { $in: ["PENDING", "CONFIRMED"] } },
-      { $set: { status: "CANCELLED", cancelReason } },
+      { $set: cancelSet },
       { new: true }
     );
 
@@ -606,8 +612,14 @@ const createBookingService = (options = {}) => {
 
     /** @type {Record<string, unknown>} */
     const updateFields = { status };
-    if (status === "CANCELLED" && typeof cancelReason === "string") {
-      updateFields.cancelReason = cancelReason;
+    if (status === "CANCELLED") {
+      if (typeof cancelReason === "string") {
+        updateFields.cancelReason = cancelReason;
+      }
+      const current = await Booking.findById(bookingId).select("paymentStatus").lean();
+      if (current && current.paymentStatus === "PAID") {
+        updateFields.paymentStatus = "REFUNDED";
+      }
     }
 
     const updated = await Booking.findOneAndUpdate(
@@ -649,6 +661,57 @@ const createBookingService = (options = {}) => {
     return updated;
   };
 
+  /**
+   * POST /api/bookings/:id/pay (Mock VietQR / Cash confirmation)
+   * @param {{ bookingId: string, userId: string, role: string, paymentMethod?: "VIETQR" | "CASH" }} params
+   */
+  const payBookingMock = async ({ bookingId, userId, role, paymentMethod = "VIETQR" }) => {
+    const existing = await Booking.findById(bookingId).lean();
+    if (!existing) {
+      throw httpError(404, "Không tìm thấy đơn đặt sân");
+    }
+    if (role !== "ADMIN" && existing.userId.toString() !== userId) {
+      throw httpError(403, "Bạn không có quyền thanh toán đơn đặt sân này");
+    }
+    if (existing.status === "CANCELLED") {
+      throw httpError(409, "Không thể thanh toán cho đơn đã hủy");
+    }
+    if (existing.paymentStatus === "PAID") {
+      throw httpError(409, "Đơn đặt sân đã được thanh toán trước đó");
+    }
+
+    const nextStatus = existing.status === "PENDING" ? "CONFIRMED" : existing.status;
+    const updated = await Booking.findOneAndUpdate(
+      { _id: bookingId, status: { $ne: "CANCELLED" }, paymentStatus: { $ne: "PAID" } },
+      {
+        $set: {
+          status: nextStatus,
+          paymentStatus: "PAID",
+          paymentMethod,
+          paidAt: new Date(getNow()),
+          paymentRef: `VQR-${existing.bookingCode}`,
+        },
+      },
+      { new: true }
+    )
+      .populate("courtId", "name slug surfaceType")
+      .populate("facilityId", "name slug district");
+
+    if (!updated) {
+      throw httpError(409, "Trạng thái thanh toán đã thay đổi, vui lòng thử lại");
+    }
+
+    logEvent("info", "booking.paid", {
+      bookingId: updated._id.toString(),
+      bookingCode: updated.bookingCode,
+      paymentMethod,
+      totalPrice: updated.totalPrice,
+      userId,
+    });
+
+    return updated;
+  };
+
   return {
     getAvailableSlots,
     getBookingQuote,
@@ -658,6 +721,7 @@ const createBookingService = (options = {}) => {
     getMyBookings,
     getBookingById,
     cancelBooking,
+    payBookingMock,
     getAdminBookings,
     updateBookingStatus,
   };

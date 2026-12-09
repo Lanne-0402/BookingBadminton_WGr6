@@ -175,6 +175,15 @@ const validateAdminUpdateStatusBody = [
   handleValidation,
 ];
 
+const validatePayBookingBody = [
+  param("id").isMongoId().withMessage("ID đơn đặt không hợp lệ"),
+  body("paymentMethod")
+    .optional()
+    .isIn(["VIETQR", "CASH"])
+    .withMessage("Phương thức thanh toán phải là VIETQR hoặc CASH"),
+  handleValidation,
+];
+
 module.exports = {
   validateSlotsQuery,
   validateQuoteBody,
@@ -184,6 +193,7 @@ module.exports = {
   validateMyBookingsQuery,
   validateBookingIdParam,
   validateCancelBody,
+  validatePayBookingBody,
   validateAdminBookingsQuery,
   validateAdminUpdateStatusBody,
 };

@@ -230,6 +230,30 @@ const updateBookingStatus = async (req, res, next) => {
   }
 };
 
+/**
+ * POST /api/bookings/:id/pay
+ * @param {any} req
+ * @param {any} res
+ * @param {any} next
+ */
+const payBookingMock = async (req, res, next) => {
+  try {
+    const data = await bookingService.payBookingMock({
+      bookingId: req.params.id,
+      userId: req.user.id,
+      role: req.user.role,
+      paymentMethod: req.body?.paymentMethod || "VIETQR",
+    });
+    return res.json({
+      success: true,
+      message: "Thanh toán thành công",
+      data,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
 module.exports = {
   getAvailableSlots,
   streamCourtSlots,
@@ -240,6 +264,7 @@ module.exports = {
   getMyBookings,
   getBookingById,
   cancelBooking,
+  payBookingMock,
   getAdminBookings,
   updateBookingStatus,
 };

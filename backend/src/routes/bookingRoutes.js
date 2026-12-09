@@ -10,6 +10,7 @@ const {
   validateMyBookingsQuery,
   validateBookingIdParam,
   validateCancelBody,
+  validatePayBookingBody,
   validateAdminBookingsQuery,
   validateAdminUpdateStatusBody,
 } = require("../validators/bookingValidator");
@@ -222,6 +223,34 @@ router.get("/:id", authenticate, validateBookingIdParam, bookingController.getBo
  *         description: Quá hạn hủy (< 2 tiếng) hoặc trạng thái đã kết thúc
  */
 router.patch("/:id/cancel", authenticate, validateCancelBody, bookingController.cancelBooking);
+
+/**
+ * @swagger
+ * /api/bookings/{id}/pay:
+ *   post:
+ *     summary: Xác nhận thanh toán mô phỏng VietQR / Tiền mặt cho đơn đặt sân
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               paymentMethod: { type: string, enum: [VIETQR, CASH], default: VIETQR }
+ *     responses:
+ *       200:
+ *         description: Thanh toán thành công (tự động xác nhận đơn PENDING -> CONFIRMED)
+ *       409:
+ *         description: Đơn đã thanh toán hoặc đã bị hủy
+ */
+router.post("/:id/pay", authenticate, validatePayBookingBody, bookingController.payBookingMock);
 
 // Admin Booking Management
 const adminBookingRouter = require("express").Router();

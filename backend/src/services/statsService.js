@@ -62,6 +62,15 @@ const createStatsService = (options = {}) => {
             { $match: { status: { $in: [...REVENUE_STATUSES] } } },
             { $group: { _id: null, revenue: { $sum: "$totalPrice" } } },
           ],
+          paymentBreakdown: [
+            {
+              $group: {
+                _id: { $ifNull: ["$paymentStatus", "UNPAID"] },
+                amount: { $sum: "$totalPrice" },
+                count: { $sum: 1 },
+              },
+            },
+          ],
           todayBooked: [
             {
               $match: {
@@ -168,10 +177,32 @@ const createStatsService = (options = {}) => {
       };
     });
 
+    const paymentSummary = {
+      paidRevenue: 0,
+      unpaidRevenue: 0,
+      refundedAmount: 0,
+      paidCount: 0,
+      unpaidCount: 0,
+      refundedCount: 0,
+    };
+    for (const row of facetResult?.paymentBreakdown || []) {
+      if (row._id === "PAID") {
+        paymentSummary.paidRevenue = row.amount;
+        paymentSummary.paidCount = row.count;
+      } else if (row._id === "REFUNDED") {
+        paymentSummary.refundedAmount = row.amount;
+        paymentSummary.refundedCount = row.count;
+      } else {
+        paymentSummary.unpaidRevenue += row.amount;
+        paymentSummary.unpaidCount += row.count;
+      }
+    }
+
     return {
       totalRevenue,
       totalBookings,
       bookingsByStatus,
+      paymentSummary,
       today: {
         date: today,
         bookedHours,

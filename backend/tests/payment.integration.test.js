@@ -1,0 +1,78 @@
+// @ts-check
+const request = require("supertest");
+const app = require("../src/app");
+const { getTodayDateVN } = require("../src/utils/timeHelper");
+const {
+  connectTestDB,
+  clearTestDB,
+  disconnectTestDB,
+  seedCourtFixture,
+} = require("./setup");
+
+/** @param {number} daysAhead */
+const futureVnDate = (daysAhead) => {
+  const today = getTodayDateVN();
+  const [y, m, d] = today.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + daysAhead)).toISOString().slice(0, 10);
+};
+
+describe("VietQR Mock Payment & Financial Stats Integration", () => {
+  beforeAll(async () => {
+    await connectTestDB();
+  });
+  beforeEach(async () => {
+    await clearTestDB();
+  });
+  afterAll(async () => {
+    await disconnectTestDB();
+  });
+
+  it("pays a PENDING booking via VIETQR (auto-CONFIRMED), blocks double-pay 409, refunds on cancel, and aggregates paymentSummary", async () => {
+    const { court, userToken, adminToken } = await seedCourtFixture();
+    const date = futureVnDate(3);
+
+    const created = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({
+        courtId: court._id.toString(),
+        date,
+        startTime: "18:00",
+        endTime: "20:00",
+        customerName: "Nguyễn Văn A",
+        customerPhone: "0912345678",
+      });
+    expect(created.status).toBe(201);
+    const bookingId = created.body.data._id;
+    expect(created.body.data.paymentStatus).toBe("UNPAID");
+
+    const paid = await request(app)
+      .post(`/api/bookings/${bookingId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ paymentMethod: "VIETQR" });
+    expect(paid.status).toBe(200);
+    expect(paid.body.data.paymentStatus).toBe("PAID");
+    expect(paid.body.data.status).toBe("CONFIRMED");
+    expect(paid.body.data.paymentRef).toContain("VQR-BDM-");
+
+    const doublePay = await request(app)
+      .post(`/api/bookings/${bookingId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ paymentMethod: "VIETQR" });
+    expect(doublePay.status).toBe(409);
+
+    const statsPaid = await request(app)
+      .get("/api/stats/overview")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(statsPaid.status).toBe(200);
+    expect(statsPaid.body.data.paymentSummary.paidCount).toBe(1);
+    expect(statsPaid.body.data.paymentSummary.paidRevenue).toBe(created.body.data.totalPrice);
+
+    const cancelled = await request(app)
+      .patch(`/api/bookings/${bookingId}/cancel`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ cancelReason: "Bận đột xuất" });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data.paymentStatus).toBe("REFUNDED");
+  });
+});
