@@ -10,7 +10,11 @@ interface ActionResult<T> {
   message?: string;
 }
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
+const API_BASE = (
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:5000/api"
+).replace(/\/$/, "");
 
 async function resolveBearerToken(explicitToken?: string): Promise<string | null> {
   const store = await cookies();
