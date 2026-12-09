@@ -335,6 +335,7 @@ export interface BookingWidgetProps {
 3. Cấu hình **Environment Variables**:
    - `NEXT_PUBLIC_API_URL=https://<ten-service>.up.railway.app/api`
    - `NEXT_PUBLIC_SITE_URL=https://<ten-app>.vercel.app`
+   - `JWT_ACCESS_SECRET=<trùng chính xác với JWT_ACCESS_SECRET trên Railway>` (để `proxy.ts` xác thực chữ ký JWT bằng `jose`)
 4. Nhấn **Deploy** — mỗi lần merge vào `main`, Vercel và Railway tự động triển khai bản mới.
 
 ### 9.4. Đường Dẫn Live Demo *(cập nhật sau khi hoàn tất deploy)*

@@ -26,6 +26,7 @@ export default defineConfig({
       env: {
         E2E_BACKEND_PORT: String(BACKEND_PORT),
         CLIENT_URL: `http://localhost:${FRONTEND_PORT}`,
+        JWT_ACCESS_SECRET: "tv3-e2e-access-secret",
       },
     },
     {
@@ -36,6 +37,7 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         NEXT_PUBLIC_API_URL: `http://localhost:${BACKEND_PORT}/api`,
+        JWT_ACCESS_SECRET: "tv3-e2e-access-secret",
       },
     },
   ],
