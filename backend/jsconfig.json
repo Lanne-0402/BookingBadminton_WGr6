@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "allowJs": true,
+    "checkJs": false,
+    "maxNodeModuleJsDepth": 0,
+    "strictNullChecks": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "src/models/Booking.js",
+    "src/models/Counter*.js",
+    "src/config/redis*.js",
+    "src/middlewares/optionalAuth*.js",
+    "src/validators/**/*.js",
+    "src/utils/**/*.js",
+    "src/services/**/*.js",
+    "src/controllers/bookingController.js",
+    "src/controllers/statsController.js",
+    "src/routes/bookingRoutes.js",
+    "src/routes/statsRoutes.js",
+    "tests/**/*.js"
+  ],
+  "exclude": ["node_modules", ".stryker-tmp"]
+}

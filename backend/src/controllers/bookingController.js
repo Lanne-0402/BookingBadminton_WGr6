@@ -1,7 +1,7 @@
 // TODO (TV3): Implement Available Slots, Quote, Create Booking (chống trùng giờ 409), My Bookings, Cancel (< 2h -> 409), Admin Bookings
 // Nhánh gợi ý: feature/tv3-booking-api
 
-const notImplemented = (name) => (req, res) =>
+const notImplemented = (name) => (_req, res) =>
   res.status(501).json({
     success: false,
     message: `Endpoint ${name} chưa được hiện thực (TV3 đang phát triển)`,
