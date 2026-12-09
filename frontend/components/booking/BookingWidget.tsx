@@ -10,17 +10,18 @@ import toast from "react-hot-toast";
 import axios from "axios";
 import {
   AlertTriangle,
-  CalendarDays,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  FileText,
   Flame,
   Loader2,
   Lock,
   LogIn,
   Minus,
   Plus,
+  QrCode,
   RefreshCw,
-  Sparkles,
   Wrench,
   X,
 } from "lucide-react";
@@ -32,6 +33,7 @@ import {
   getApiErrorMessage,
   getBookingQuote,
   getCourtSlots,
+  getCourtSlotsStreamUrl,
   releaseSlotHold,
 } from "@/lib/bookingApi";
 import {
@@ -44,18 +46,21 @@ import {
   formatVnd,
   getTodayDateVN,
 } from "@/lib/bookingFormat";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getPaymentMeta, printBookingReceiptPdf } from "@/lib/bookingExport";
+import { VietQrPayDialog } from "@/components/booking/VietQrPayDialog";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { BorderBeam } from "@/components/ui/border-beam";
-import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { cn } from "@/lib/utils";
 
 export interface BookingWidgetProps {
@@ -63,43 +68,67 @@ export interface BookingWidgetProps {
   courtName: string;
   pricePerHour: number;
   peakPricePerHour: number;
-  openTime: string;
-  closeTime: string;
-  status: CourtStatus;
+  openTime?: string;
+  closeTime?: string;
+  status?: CourtStatus;
 }
-
-const RACKET_UNIT_PRICE = 25000;
-const SHUTTLECOCK_UNIT_PRICE = 220000;
-const MAX_EXTRAS_QTY = 10;
 
 const bookingFormSchema = z.object({
   customerName: z
     .string()
     .trim()
-    .min(2, "Tên người đặt phải có ít nhất 2 ký tự")
-    .max(100, "Tên người đặt tối đa 100 ký tự"),
+    .min(2, "Họ tên tối thiểu 2 ký tự")
+    .max(80, "Họ tên tối đa 80 ký tự"),
   customerPhone: z
     .string()
     .trim()
     .regex(VN_PHONE_REGEX, "Số điện thoại Việt Nam không hợp lệ (VD: 0912345678)"),
-  note: z.string().trim().max(300, "Ghi chú tối đa 300 ký tự").optional(),
+  note: z.string().trim().max(300, "Ghi chú tối đa 300 ký tự").optional().default(""),
 });
 
-type BookingFormValues = z.infer<typeof bookingFormSchema>;
+type BookingFormValues = z.input<typeof bookingFormSchema>;
 
-function parseHour(timeStr: string): number {
-  return parseInt(timeStr.split(":")[0] ?? "0", 10);
+const HOLD_TOTAL_MS = 5 * 60 * 1000;
+const VN_WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+
+function parseHourNumber(hhmm: string): number {
+  const [h] = hhmm.split(":");
+  return Number.parseInt(h, 10);
 }
 
-function nextHourLabel(startTime: string): string {
-  return `${String(parseHour(startTime) + 1).padStart(2, "0")}:00`;
+function formatHourString(hour: number): string {
+  return `${String(hour).padStart(2, "0")}:00`;
 }
 
-function formatCompactK(price: number): string {
-  if (price >= 1000 && price % 1000 === 0) {
-    return `${price / 1000}k`;
+function formatShortDayChip(dateStr: string, index: number): { weekday: string; dayMonth: string } {
+  const [, m, d] = dateStr.split("-");
+  if (index === 0) return { weekday: "Hôm nay", dayMonth: `${d}/${m}` };
+  const dt = new Date(`${dateStr}T00:00:00Z`);
+  return {
+    weekday: VN_WEEKDAYS[dt.getUTCDay()] ?? "",
+    dayMonth: `${d}/${m}`,
+  };
+}
+
+function isSlotSelectable(slot: TimeSlot): boolean {
+  return slot.status === "available" || (slot.status === "held" && Boolean(slot.heldByMe));
+}
+
+function groupSlotsByPeriod(slots: TimeSlot[]) {
+  const morning: TimeSlot[] = [];
+  const afternoon: TimeSlot[] = [];
+  const evening: TimeSlot[] = [];
+  for (const s of slots) {
+    const h = parseHourNumber(s.startTime);
+    if (h < 12) morning.push(s);
+    else if (h < 17) afternoon.push(s);
+    else evening.push(s);
   }
-  return formatVnd(price);
+  return [
+    { key: "morning", label: "Sáng", sub: "05:00 – 12:00", items: morning },
+    { key: "afternoon", label: "Chiều", sub: "12:00 – 17:00", items: afternoon },
+    { key: "evening", label: "Tối · Cao điểm", sub: "17:00 – 23:00", items: evening },
+  ].filter((g) => g.items.length > 0);
 }
 
 export default function BookingWidget({
@@ -107,69 +136,41 @@ export default function BookingWidget({
   courtName,
   pricePerHour,
   peakPricePerHour,
-  openTime: propOpenTime,
-  closeTime: propCloseTime,
-  status,
+  openTime = "05:00",
+  closeTime = "23:00",
+  status = "ACTIVE",
 }: BookingWidgetProps) {
   const queryClient = useQueryClient();
-  const user = useAuthStore((state) => state.user);
+  const user = useAuthStore((s) => s.user);
 
-  const todayDate = useMemo(() => getTodayDateVN(), []);
-  const maxDate = useMemo(() => addDaysVN(todayDate, MAX_ADVANCE_DAYS), [todayDate]);
+  const todayVn = useMemo(() => getTodayDateVN(), []);
+  const maxDateVn = useMemo(() => addDaysVN(todayVn, MAX_ADVANCE_DAYS), [todayVn]);
+  const quickDates = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => addDaysVN(todayVn, i)),
+    [todayVn]
+  );
 
-  const [date, setDate] = useState<string>(todayDate);
-  const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [selectedDate, setSelectedDate] = useState<string>(todayVn);
+  const [selectedHours, setSelectedHours] = useState<string[]>([]);
   const [racketCount, setRacketCount] = useState<number>(0);
   const [shuttlecockTubes, setShuttlecockTubes] = useState<number>(0);
+  const [extrasOpen, setExtrasOpen] = useState<boolean>(false);
   const [activeHold, setActiveHold] = useState<BookingHold | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(0);
   const [createdBooking, setCreatedBooking] = useState<Booking | null>(null);
+  const [vietQrOpen, setVietQrOpen] = useState<boolean>(false);
+  const [liveConnected, setLiveConnected] = useState<boolean>(false);
 
-  const activeHoldIdRef = useRef<string | null>(null);
-  const holdConsumedRef = useRef<boolean>(false);
-
-  const slotsQuery = useQuery({
-    queryKey: ["court-slots", courtId, date],
-    queryFn: () => getCourtSlots(courtId, date),
-    enabled: Boolean(courtId && date),
-  });
-
-  const slotsData = slotsQuery.data;
-  const openTime = slotsData?.openTime || propOpenTime;
-  const closeTime = slotsData?.closeTime || propCloseTime;
-  const isMaintenance = status === "MAINTENANCE" || slotsData?.courtStatus === "MAINTENANCE";
-  const holdEnabled = slotsData?.holdEnabled !== false;
-
-  const startTime = selectedSlots[0] ?? "";
-  const endTime = useMemo(() => {
-    if (selectedSlots.length === 0) return "";
-    const lastStart = selectedSlots[selectedSlots.length - 1];
-    const matched = slotsData?.slots.find((slot) => slot.startTime === lastStart);
-    return matched?.endTime ?? nextHourLabel(lastStart);
-  }, [selectedSlots, slotsData?.slots]);
-
-  const hasSelection = selectedSlots.length > 0 && Boolean(startTime && endTime);
-
-  const quoteQuery = useQuery({
-    queryKey: ["booking-quote", courtId, startTime, endTime, racketCount, shuttlecockTubes],
-    queryFn: () =>
-      getBookingQuote({
-        courtId,
-        startTime,
-        endTime,
-        racketCount,
-        shuttlecockTubes,
-      }),
-    enabled: Boolean(courtId && hasSelection && !isMaintenance),
-    placeholderData: (prev) => prev,
-  });
+  const activeHoldRef = useRef<BookingHold | null>(null);
+  useEffect(() => {
+    activeHoldRef.current = activeHold;
+  }, [activeHold]);
 
   const {
     register,
     handleSubmit,
-    getValues,
+    reset: resetForm,
     setValue,
-    reset,
     formState: { errors },
   } = useForm<BookingFormValues>({
     resolver: zodResolver(bookingFormSchema),
@@ -180,880 +181,897 @@ export default function BookingWidget({
     },
   });
 
-  // Auto-fill customer fields once auth store hydrates on the client
   useEffect(() => {
-    if (!user) return;
-    if (user.name && !getValues("customerName")) {
-      setValue("customerName", user.name, { shouldValidate: false });
-    }
-    if (user.phone && !getValues("customerPhone")) {
-      setValue("customerPhone", user.phone, { shouldValidate: false });
-    }
-  }, [user, getValues, setValue]);
+    if (user?.name) setValue("customerName", user.name);
+    if (user?.phone) setValue("customerPhone", user.phone);
+  }, [user?.name, user?.phone, setValue]);
+
+  const {
+    data: slotsData,
+    isLoading: slotsLoading,
+    isError: slotsError,
+    error: slotsQueryError,
+    refetch: refetchSlots,
+  } = useQuery({
+    queryKey: ["court-slots", courtId, selectedDate],
+    queryFn: () => getCourtSlots(courtId, selectedDate),
+    enabled: Boolean(courtId && selectedDate),
+    staleTime: 15_000,
+    retry: 1,
+  });
+
+  // Realtime SSE subscription for live slot hold / booking updates
+  useEffect(() => {
+    if (!courtId || !selectedDate || typeof EventSource === "undefined") return;
+    const url = getCourtSlotsStreamUrl(courtId, selectedDate);
+    const source = new EventSource(url);
+
+    source.addEventListener("connected", () => setLiveConnected(true));
+    source.addEventListener("slot-changed", () => {
+      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
+    });
+    source.onerror = () => setLiveConnected(false);
+
+    return () => {
+      setLiveConnected(false);
+      source.close();
+    };
+  }, [courtId, selectedDate, queryClient]);
+
+  const effectiveStatus: CourtStatus = slotsData?.courtStatus ?? status;
+  const effectiveOpenTime = slotsData?.openTime ?? openTime;
+  const effectiveCloseTime = slotsData?.closeTime ?? closeTime;
+  const holdEnabled = slotsData?.holdEnabled ?? true;
+  const isMaintenance = effectiveStatus === "MAINTENANCE";
+
+  const selectionRange = useMemo(() => {
+    if (selectedHours.length === 0) return null;
+    const sorted = [...selectedHours].sort((a, b) => parseHourNumber(a) - parseHourNumber(b));
+    const startHour = parseHourNumber(sorted[0]);
+    const endHour = parseHourNumber(sorted[sorted.length - 1]) + 1;
+    return {
+      startTime: formatHourString(startHour),
+      endTime: formatHourString(endHour),
+      durationHours: sorted.length,
+    };
+  }, [selectedHours]);
+
+  const { data: quoteData, isFetching: quoteFetching } = useQuery({
+    queryKey: [
+      "booking-quote",
+      courtId,
+      selectionRange?.startTime ?? "",
+      selectionRange?.endTime ?? "",
+      racketCount,
+      shuttlecockTubes,
+    ],
+    queryFn: () =>
+      getBookingQuote({
+        courtId,
+        startTime: selectionRange!.startTime,
+        endTime: selectionRange!.endTime,
+        racketCount,
+        shuttlecockTubes,
+      }),
+    enabled: Boolean(courtId && selectionRange),
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
 
   const releaseHoldBestEffort = useCallback(
-    (options?: { silent?: boolean; targetDate?: string }) => {
-      const holdId = activeHoldIdRef.current;
-      if (!holdId || holdConsumedRef.current) return;
-
-      activeHoldIdRef.current = null;
+    async (hold: BookingHold | null, showToast = false) => {
+      if (!hold) return;
+      activeHoldRef.current = null;
       setActiveHold(null);
       setRemainingMs(0);
-
-      const invalidateDate = options?.targetDate ?? date;
-      void releaseSlotHold(holdId)
-        .catch(() => {
-          // Best-effort cleanup: ignore 404 (expired/consumed) or transient errors
-        })
-        .finally(() => {
-          void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, invalidateDate] });
-        });
-
-      if (!options?.silent) {
-        toast("Đã hủy phiên giữ chỗ");
+      try {
+        await releaseSlotHold(hold.holdId);
+        if (showToast) toast.success("Đã hủy giữ chỗ");
+        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
+      } catch {
+        // Ignore already-expired holds
       }
     },
-    [courtId, date, queryClient]
+    [courtId, queryClient, selectedDate]
   );
 
-  // Release unconsumed hold on unmount
   useEffect(() => {
     return () => {
-      if (activeHoldIdRef.current && !holdConsumedRef.current) {
-        const holdId = activeHoldIdRef.current;
-        activeHoldIdRef.current = null;
-        void releaseSlotHold(holdId).catch(() => {});
+      const pendingHold = activeHoldRef.current;
+      if (pendingHold) {
+        activeHoldRef.current = null;
+        void releaseSlotHold(pendingHold.holdId).catch(() => undefined);
       }
     };
   }, []);
 
-  // Countdown ticker while a hold is active
   useEffect(() => {
     if (!activeHold) return;
     const expiresAtMs = Date.parse(activeHold.expiresAt);
-    const holdDate = activeHold.date;
-
-    const timer = setInterval(() => {
-      const left = Math.max(0, expiresAtMs - Date.now());
-      if (left <= 0) {
-        clearInterval(timer);
-        activeHoldIdRef.current = null;
-        setActiveHold(null);
+    const timer = window.setInterval(() => {
+      const diff = expiresAtMs - Date.now();
+      if (diff <= 0) {
+        window.clearInterval(timer);
         setRemainingMs(0);
-        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, holdDate] });
-        toast.error("Phiên giữ chỗ 5 phút đã hết hạn. Vui lòng chọn và giữ chỗ lại.");
+        activeHoldRef.current = null;
+        setActiveHold(null);
+        toast.error("Phiên giữ chỗ 5 phút đã hết hạn, vui lòng chọn lại.");
+        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
         return;
       }
-      setRemainingMs(left);
+      setRemainingMs(diff);
     }, 1000);
-
-    return () => clearInterval(timer);
-  }, [activeHold, courtId, queryClient]);
+    return () => window.clearInterval(timer);
+  }, [activeHold, courtId, queryClient, selectedDate]);
 
   const holdMutation = useMutation({
     mutationFn: createSlotHold,
     onSuccess: (hold) => {
-      holdConsumedRef.current = false;
-      activeHoldIdRef.current = hold.holdId;
       setActiveHold(hold);
       setRemainingMs(Math.max(0, Date.parse(hold.expiresAt) - Date.now()));
-      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, date] });
-      toast.success("Đã giữ chỗ thành công trong 5 phút!");
+      toast.success("Đã khóa sân trong 5 phút");
+      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
     },
     onError: (err) => {
-      toast.error(getApiErrorMessage(err, "Không thể giữ chỗ khung giờ này"));
-      if (axios.isAxiosError(err) && err.response?.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, date] });
+      toast.error(getApiErrorMessage(err, "Không thể giữ chỗ lúc này"));
+      if (axios.isAxiosError(err) && (err.response?.status === 409 || err.response?.status === 503)) {
+        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
       }
     },
   });
 
-  const createBookingMutation = useMutation({
+  const bookingMutation = useMutation({
     mutationFn: createBooking,
     onSuccess: (booking) => {
-      holdConsumedRef.current = true;
-      activeHoldIdRef.current = null;
+      activeHoldRef.current = null;
       setActiveHold(null);
       setRemainingMs(0);
       setCreatedBooking(booking);
-      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, date] });
+      setSelectedHours([]);
+      setRacketCount(0);
+      setShuttlecockTubes(0);
+      setExtrasOpen(false);
+      toast.success(`Đặt sân thành công (${booking.bookingCode})`);
+      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
       void queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
-      toast.success(`Đặt sân thành công! Mã đơn: ${booking.bookingCode}`);
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, "Đặt sân thất bại, vui lòng thử lại"));
       if (axios.isAxiosError(err) && err.response?.status === 409) {
-        activeHoldIdRef.current = null;
+        activeHoldRef.current = null;
         setActiveHold(null);
         setRemainingMs(0);
-        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, date] });
+        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
       }
     },
   });
 
   const handleDateChange = (nextDate: string) => {
-    if (!nextDate || nextDate === date) return;
-    const prevDate = date;
-    releaseHoldBestEffort({ silent: true, targetDate: prevDate });
-    setDate(nextDate);
-    setSelectedSlots([]);
+    if (!nextDate || nextDate === selectedDate) return;
+    if (activeHold) void releaseHoldBestEffort(activeHold, false);
+    setSelectedDate(nextDate);
+    setSelectedHours([]);
   };
 
   const handleSlotClick = (slot: TimeSlot) => {
-    if (isMaintenance) return;
-    const isBlocked =
-      slot.status === "past" ||
-      slot.status === "booked" ||
-      (slot.status === "held" && !slot.heldByMe);
-    if (isBlocked) return;
+    if (isMaintenance || !isSlotSelectable(slot)) return;
+    if (activeHold) void releaseHoldBestEffort(activeHold, false);
 
-    const clicked = slot.startTime;
-    const clickedHour = parseHour(clicked);
+    const clickedHour = parseHourNumber(slot.startTime);
+    const slotMap = new Map((slotsData?.slots ?? []).map((s) => [parseHourNumber(s.startTime), s]));
 
-    let nextSelection: string[];
-
-    if (selectedSlots.length === 0) {
-      nextSelection = [clicked];
-    } else if (selectedSlots.includes(clicked)) {
-      if (selectedSlots.length === 1) {
-        nextSelection = [];
-      } else if (selectedSlots[0] === clicked) {
-        nextSelection = selectedSlots.slice(1);
-      } else if (selectedSlots[selectedSlots.length - 1] === clicked) {
-        nextSelection = selectedSlots.slice(0, -1);
-      } else {
-        nextSelection = [clicked];
-      }
-    } else {
-      const firstHour = parseHour(selectedSlots[0]);
-      const lastHour = parseHour(selectedSlots[selectedSlots.length - 1]);
-
-      if (clickedHour === firstHour - 1 || clickedHour === lastHour + 1) {
-        if (selectedSlots.length >= MAX_BOOKING_HOURS) {
-          toast.error(`Mỗi đơn chỉ được đặt tối đa ${MAX_BOOKING_HOURS} giờ liên tiếp`);
-          return;
-        }
-        nextSelection =
-          clickedHour === firstHour - 1
-            ? [clicked, ...selectedSlots]
-            : [...selectedSlots, clicked];
-      } else {
-        nextSelection = [clicked];
-      }
+    if (selectedHours.length === 0) {
+      setSelectedHours([slot.startTime]);
+      return;
     }
 
-    releaseHoldBestEffort({ silent: true });
-    setSelectedSlots(nextSelection);
+    const sortedNums = selectedHours.map(parseHourNumber).sort((a, b) => a - b);
+    const minH = sortedNums[0];
+    const maxH = sortedNums[sortedNums.length - 1];
+
+    if (selectedHours.includes(slot.startTime)) {
+      if (sortedNums.length === 1) setSelectedHours([]);
+      else if (clickedHour === minH) setSelectedHours(sortedNums.slice(1).map(formatHourString));
+      else if (clickedHour === maxH) setSelectedHours(sortedNums.slice(0, -1).map(formatHourString));
+      else setSelectedHours([slot.startTime]);
+      return;
+    }
+
+    const rangeStart = Math.min(minH, clickedHour);
+    const rangeEnd = Math.max(maxH, clickedHour);
+    const span = rangeEnd - rangeStart + 1;
+
+    if (span > MAX_BOOKING_HOURS) {
+      toast.error(`Tối đa ${MAX_BOOKING_HOURS} giờ liên tiếp cho mỗi đơn`);
+      setSelectedHours([slot.startTime]);
+      return;
+    }
+
+    const candidate: string[] = [];
+    for (let h = rangeStart; h <= rangeEnd; h++) {
+      const target = slotMap.get(h);
+      if (!target || !isSlotSelectable(target)) {
+        setSelectedHours([slot.startTime]);
+        return;
+      }
+      candidate.push(formatHourString(h));
+    }
+    setSelectedHours(candidate);
   };
 
-  const handleAcquireHold = () => {
-    if (!user || !hasSelection || isMaintenance) return;
+  const handleRequestHold = () => {
+    if (!user) {
+      toast.error("Vui lòng đăng nhập để giữ chỗ");
+      return;
+    }
+    if (!selectionRange || isMaintenance) return;
     holdMutation.mutate({
       courtId,
-      date,
-      startTime,
-      endTime,
+      date: selectedDate,
+      startTime: selectionRange.startTime,
+      endTime: selectionRange.endTime,
     });
   };
 
   const onSubmitBooking = (values: BookingFormValues) => {
-    if (!user || !hasSelection || isMaintenance) return;
-    createBookingMutation.mutate({
+    if (!user) {
+      toast.error("Vui lòng đăng nhập để đặt sân");
+      return;
+    }
+    if (!selectionRange) {
+      toast.error("Vui lòng chọn khung giờ muốn đặt");
+      return;
+    }
+    if (holdEnabled && !activeHold) {
+      toast.error("Vui lòng nhấn Giữ chỗ 5 phút trước khi xác nhận đặt sân");
+      return;
+    }
+    bookingMutation.mutate({
       courtId,
-      date,
-      startTime,
-      endTime,
+      date: selectedDate,
+      startTime: selectionRange.startTime,
+      endTime: selectionRange.endTime,
       customerName: values.customerName,
       customerPhone: values.customerPhone,
       racketCount,
       shuttlecockTubes,
-      note: values.note,
-      ...(holdEnabled && activeHold ? { holdId: activeHold.holdId } : {}),
+      note: values.note?.trim() || undefined,
+      holdId: activeHold?.holdId,
     });
   };
 
-  const handleResetForNewBooking = () => {
-    holdConsumedRef.current = false;
-    activeHoldIdRef.current = null;
-    setCreatedBooking(null);
-    setSelectedSlots([]);
-    setRacketCount(0);
-    setShuttlecockTubes(0);
-    setActiveHold(null);
-    setRemainingMs(0);
-    reset({
-      customerName: user?.name ?? "",
-      customerPhone: user?.phone ?? "",
-      note: "",
-    });
-    void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, date] });
-  };
+  const holdProgress = Math.min(100, Math.max(0, Math.round((remainingMs / HOLD_TOTAL_MS) * 100)));
+  const canFillForm = Boolean(user && selectionRange && (!holdEnabled || activeHold));
+  const slotGroups = useMemo(() => groupSlotsByPeriod(slotsData?.slots ?? []), [slotsData?.slots]);
+  const extrasCount = racketCount + shuttlecockTubes;
 
-  const totalHoldMs = (activeHold?.ttlSeconds ?? 300) * 1000;
-  const holdProgress = activeHold
-    ? Math.min(100, Math.max(0, (remainingMs / totalHoldMs) * 100))
-    : 0;
-  const showBookingForm =
-    !isMaintenance && Boolean(user) && hasSelection && (holdEnabled ? Boolean(activeHold) : true);
-
+  // Success Receipt State
   if (createdBooking) {
+    const payMeta = getPaymentMeta(createdBooking.paymentStatus);
+    const isPaid = createdBooking.paymentStatus === "PAID";
+
     return (
-      <Card className="relative overflow-hidden border border-green-200 bg-white shadow-sm dark:border-green-900 dark:bg-[#0f1c15]">
-        <BorderBeam size={96} duration={7} colorFrom="#16a34a" colorTo="#34d399" />
-        <CardHeader className="pb-2 text-center">
-          <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400">
-            <CheckCircle2 className="size-6" />
-          </div>
-          <CardTitle className="text-lg font-semibold text-foreground">
-            Đặt sân thành công!
-          </CardTitle>
-          <CardDescription>
-            Đơn đặt của bạn đang chờ xác nhận từ quản trị viên.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="rounded-xl border border-green-200/80 bg-[#fafdfb] p-3.5 text-center dark:border-green-900 dark:bg-[#08110c]">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Mã đơn đặt sân
-            </p>
-            <p
-              data-testid="booking-success-code"
-              className="mt-1 font-mono text-xl font-bold tracking-wide text-green-700 dark:text-green-400"
-            >
-              {createdBooking.bookingCode}
+      <>
+        <div
+          className="overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+          data-testid="booking-success-card"
+        >
+          <div className="border-b border-border/80 bg-emerald-50/50 px-5 py-4 dark:bg-emerald-950/20">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="size-5 shrink-0" />
+                <span className="text-sm font-semibold">Đặt sân thành công</span>
+              </div>
+              <span className="font-mono text-xs font-semibold text-foreground">
+                {createdBooking.bookingCode}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {courtName} · {formatDateVN(createdBooking.date)} ({createdBooking.startTime}–
+              {createdBooking.endTime})
             </p>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-green-100 bg-[#fafdfb] p-3.5 text-sm dark:border-green-950 dark:bg-[#08110c]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Sân</span>
-              <span className="font-medium text-foreground">{courtName}</span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Ngày chơi</span>
-              <span className="font-medium tabular-nums text-foreground">
-                {formatDateVN(createdBooking.date)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Khung giờ</span>
-              <span className="font-medium tabular-nums text-foreground">
-                {createdBooking.startTime} – {createdBooking.endTime} ({createdBooking.durationHours}h)
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Người đặt</span>
-              <span className="font-medium text-foreground">{createdBooking.customerName}</span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Số điện thoại</span>
-              <span className="font-mono text-foreground">{createdBooking.customerPhone}</span>
-            </div>
-            <Separator className="my-2 bg-green-100 dark:bg-green-950" />
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-foreground">Tổng thanh toán</span>
-              <span className="text-base font-bold tabular-nums text-green-700 dark:text-green-400">
+          <div className="divide-y divide-border/70 px-5 text-sm">
+            <div className="flex items-center justify-between py-3">
+              <span className="text-muted-foreground">Tổng thanh toán</span>
+              <span className="text-lg font-bold tabular-nums text-foreground">
                 {formatVnd(createdBooking.totalPrice)}
               </span>
             </div>
+            <div className="flex items-center justify-between py-2.5 text-xs">
+              <span className="text-muted-foreground">Thanh toán</span>
+              <span className={cn("inline-flex items-center gap-1.5 font-medium", payMeta.textClass)}>
+                <span className={cn("size-1.5 rounded-full", payMeta.dotClass)} />
+                {payMeta.label}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-2.5 text-xs">
+              <span className="text-muted-foreground">Người đặt</span>
+              <span className="font-medium text-foreground">
+                {createdBooking.customerName} · {createdBooking.customerPhone}
+              </span>
+            </div>
           </div>
 
-          <div className="grid gap-2 pt-1">
-            <Button asChild className="h-10 w-full bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400">
-              <Link href="/my-bookings">Xem lịch đặt của tôi</Link>
-            </Button>
+          <div className="space-y-2 border-t border-border/80 p-5">
+            {!isPaid && (
+              <Button
+                type="button"
+                className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                onClick={() => setVietQrOpen(true)}
+                data-testid="open-vietqr-btn"
+              >
+                <QrCode className="size-4" />
+                Thanh toán ngay bằng VietQR
+              </Button>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => printBookingReceiptPdf(createdBooking)}
+              >
+                <FileText className="size-3.5" />
+                In phiếu PDF
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link href="/my-bookings">Đơn của tôi</Link>
+              </Button>
+            </div>
             <Button
               type="button"
-              variant="outline"
-              onClick={handleResetForNewBooking}
-              className="h-10 w-full border-green-200 hover:bg-green-50 dark:border-green-900 dark:hover:bg-green-950/60"
+              variant="ghost"
+              size="sm"
+              className="w-full text-xs text-muted-foreground"
+              onClick={() => {
+                setCreatedBooking(null);
+                resetForm({
+                  customerName: user?.name ?? "",
+                  customerPhone: user?.phone ?? "",
+                  note: "",
+                });
+              }}
             >
-              Đặt khung giờ khác
+              Đặt thêm khung giờ khác
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+
+        <VietQrPayDialog
+          booking={createdBooking}
+          open={vietQrOpen}
+          onOpenChange={setVietQrOpen}
+          onPaid={(updated) => setCreatedBooking(updated)}
+        />
+      </>
     );
   }
 
   return (
-    <Card className="relative overflow-hidden border border-green-100 bg-white shadow-sm dark:border-green-950 dark:bg-[#0f1c15]">
-      <CardHeader className="gap-2 border-b border-green-100 pb-4 dark:border-green-950">
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+      {/* Header: Pricing Focal Point + Live SSE dot */}
+      <div className="border-b border-border/80 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <CardTitle className="truncate text-lg font-semibold text-foreground">
-              Đặt lịch: {courtName}
-            </CardTitle>
-            <CardDescription className="mt-0.5 flex items-center gap-1.5 text-xs">
-              <Clock className="size-3.5 text-green-600 dark:text-green-400" />
-              <span>
-                Giờ mở cửa: {openTime} – {closeTime}
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">{courtName}</p>
+            <div className="mt-0.5 flex items-baseline gap-1.5">
+              <span className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                {formatVnd(pricePerHour)}
               </span>
-            </CardDescription>
+              <span className="text-xs text-muted-foreground">/ giờ</span>
+              <span className="text-xs text-muted-foreground">·</span>
+              <span className="inline-flex items-center gap-0.5 text-xs font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                <Flame className="size-3" />
+                {formatVnd(peakPricePerHour)} cao điểm
+              </span>
+            </div>
           </div>
-          <Badge
-            variant="outline"
-            className={
-              isMaintenance
-                ? "border-amber-200 bg-amber-100 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
-                : "border-green-200 bg-green-100 text-green-800 dark:border-green-800/60 dark:bg-green-950/60 dark:text-green-300"
-            }
-          >
-            {isMaintenance ? "Bảo trì" : "Sẵn sàng"}
-          </Badge>
-        </div>
 
-        {/* Pricing summary strip */}
-        <div className="mt-1 grid grid-cols-2 gap-2.5 rounded-xl border border-green-100 bg-[#fafdfb] p-3 text-xs dark:border-green-950 dark:bg-[#08110c]">
-          <div>
-            <p className="text-muted-foreground">Giờ thường</p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
-              {formatVnd(pricePerHour)}
-              <span className="text-xs font-normal text-muted-foreground">/giờ</span>
-            </p>
-          </div>
-          <div>
-            <p className="flex items-center gap-1 text-muted-foreground">
-              <Flame className="size-3 text-amber-500" />
-              Cao điểm (17h–21h)
-            </p>
-            <p className="mt-0.5 text-sm font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-              {formatVnd(peakPricePerHour)}
-              <span className="text-xs font-normal text-muted-foreground">/giờ</span>
-            </p>
+          <div className="flex flex-col items-end gap-1">
+            {isMaintenance ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                <Wrench className="size-3" />
+                Bảo trì
+              </span>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
+                title={liveConnected ? "Đang đồng bộ trực tiếp qua SSE" : "Cập nhật tự động"}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    liveConnected ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground/40"
+                  )}
+                />
+                {liveConnected ? "Trực tiếp" : `${effectiveOpenTime}–${effectiveCloseTime}`}
+              </span>
+            )}
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+              Giảm 10% khi đặt ≥ 2h
+            </span>
           </div>
         </div>
+      </div>
 
-        {/* >= 2h discount highlight */}
-        <div className="flex items-center justify-center gap-1.5 rounded-lg border border-green-100 bg-green-50/70 px-2.5 py-1.5 text-xs dark:border-green-900/70 dark:bg-green-950/40">
-          <Sparkles className="size-3.5 shrink-0 text-green-600 dark:text-green-400" />
-          <AnimatedShinyText className="mx-0 font-medium text-green-800/90 dark:text-green-300/90">
-            Đặt từ 2 giờ liên tiếp giảm ngay 10% tiền sân
-          </AnimatedShinyText>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-4 pt-1">
+      <div className="divide-y divide-border/70">
         {isMaintenance && (
-          <Alert
-            variant="destructive"
-            className="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
-          >
-            <Wrench className="size-4" />
-            <AlertTitle>Sân đang bảo trì</AlertTitle>
-            <AlertDescription className="text-amber-800/90 dark:text-amber-300/90">
-              Sân hiện tạm ngưng nhận đặt lịch. Vui lòng chọn sân khác hoặc quay lại sau.
-            </AlertDescription>
-          </Alert>
+          <div className="p-5">
+            <Alert variant="destructive">
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Sân đang bảo trì</AlertTitle>
+              <AlertDescription>
+                Sân hiện tạm ngưng nhận đặt lịch. Vui lòng chọn sân khác.
+              </AlertDescription>
+            </Alert>
+          </div>
         )}
 
-        {/* Date picker */}
-        <div className="space-y-1.5">
-          <Label
-            htmlFor="booking-date-input"
-            className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-          >
-            <CalendarDays className="size-3.5 text-green-600 dark:text-green-400" />
-            Chọn ngày chơi
-          </Label>
-          <Input
-            id="booking-date-input"
-            data-testid="booking-date-input"
-            type="date"
-            value={date}
-            min={todayDate}
-            max={maxDate}
-            disabled={isMaintenance}
-            onChange={(e) => handleDateChange(e.target.value)}
-            className="h-9 border-green-200 bg-white tabular-nums dark:border-green-900 dark:bg-[#08110c]"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Đặt trước tối đa {MAX_ADVANCE_DAYS} ngày · Tối đa {MAX_BOOKING_HOURS} giờ liên tiếp/đơn
-          </p>
+        {/* Section 1: Quick 7-day strip + native date picker */}
+        <div className="space-y-3 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="booking-date" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              1. Chọn ngày
+            </Label>
+            <Input
+              id="booking-date"
+              type="date"
+              value={selectedDate}
+              min={todayVn}
+              max={maxDateVn}
+              disabled={isMaintenance}
+              onChange={(e) => handleDateChange(e.target.value)}
+              data-testid="booking-date-input"
+              className="h-7 w-auto border-border/80 px-2 text-xs tabular-nums"
+            />
+          </div>
+
+          <div className="grid grid-cols-7 gap-1">
+            {quickDates.map((d, idx) => {
+              const chip = formatShortDayChip(d, idx);
+              const active = d === selectedDate;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  disabled={isMaintenance}
+                  onClick={() => handleDateChange(d)}
+                  className={cn(
+                    "flex flex-col items-center rounded-lg border py-1.5 text-center transition active:scale-[0.97]",
+                    active
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-transparent bg-muted/50 text-foreground hover:border-border hover:bg-muted"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "text-[10px] font-medium",
+                      active ? "text-emerald-50" : "text-muted-foreground"
+                    )}
+                  >
+                    {idx === 0 ? "Nay" : chip.weekday}
+                  </span>
+                  <span className="mt-0.5 text-xs font-semibold tabular-nums">
+                    {chip.dayMonth.split("/")[0]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Slots grid */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Khung giờ ({formatDateVN(date)})
+        {/* Section 2: Grouped Time Slots */}
+        <div className="space-y-3.5 p-5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              2. Chọn khung giờ (1–{MAX_BOOKING_HOURS}h)
             </span>
-            {hasSelection && (
-              <span className="font-mono text-xs font-medium text-green-700 dark:text-green-400">
-                {startTime} – {endTime} ({selectedSlots.length}h)
+            {selectionRange && (
+              <span className="text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                {selectionRange.startTime} – {selectionRange.endTime} ({selectionRange.durationHours}h)
               </span>
             )}
           </div>
 
-          {slotsQuery.isLoading ? (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+          {slotsLoading ? (
+            <div className="grid grid-cols-4 gap-1.5">
               {Array.from({ length: 12 }).map((_, idx) => (
-                <Skeleton key={idx} className="h-12 rounded-lg" />
+                <Skeleton key={idx} className="h-10 rounded-md" />
               ))}
             </div>
-          ) : slotsQuery.isError ? (
+          ) : slotsError ? (
             <Alert variant="destructive">
               <AlertTriangle className="size-4" />
-              <AlertTitle>Không tải được lịch sân</AlertTitle>
-              <AlertDescription className="flex flex-col gap-2">
-                <span>{getApiErrorMessage(slotsQuery.error, "Vui lòng thử tải lại")}</span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => void slotsQuery.refetch()}
-                  className="w-fit"
-                >
-                  <RefreshCw className="size-3" />
-                  Thử lại
+              <AlertTitle>Không tải được khung giờ</AlertTitle>
+              <AlertDescription className="flex items-center justify-between gap-2">
+                <span>{getApiErrorMessage(slotsQueryError)}</span>
+                <Button size="sm" variant="outline" onClick={() => refetchSlots()}>
+                  <RefreshCw className="size-3.5" />
                 </Button>
               </AlertDescription>
             </Alert>
           ) : (
-            <>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {(slotsData?.slots ?? []).map((slot) => {
-                  const isSelected = selectedSlots.includes(slot.startTime);
-                  const isHeldByOther = slot.status === "held" && !slot.heldByMe;
-                  const isHeldByMe = slot.status === "held" && Boolean(slot.heldByMe);
-                  const isDisabled =
-                    isMaintenance ||
-                    slot.status === "past" ||
-                    slot.status === "booked" ||
-                    isHeldByOther;
+            <div className="space-y-3">
+              {slotGroups.map((group) => (
+                <div key={group.key} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span className="font-medium text-foreground/80">{group.label}</span>
+                    <span className="tabular-nums">{group.sub}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {group.items.map((slot) => {
+                      const isSelected = selectedHours.includes(slot.startTime);
+                      const selectable = !isMaintenance && isSlotSelectable(slot);
+                      const isHeldByMe = slot.status === "held" && Boolean(slot.heldByMe);
+                      const isHeldByOther = slot.status === "held" && !slot.heldByMe;
+                      const isBooked = slot.status === "booked";
+                      const isPast = slot.status === "past";
 
-                  return (
-                    <button
-                      key={slot.startTime}
-                      type="button"
-                      data-testid={`slot-btn-${slot.startTime}`}
-                      aria-pressed={isSelected}
-                      disabled={isDisabled}
-                      onClick={() => handleSlotClick(slot)}
-                      className={cn(
-                        "flex flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isSelected &&
-                          "border-green-600 bg-green-600 text-white shadow-xs dark:border-green-500 dark:bg-green-500 dark:text-green-950",
-                        !isSelected &&
-                          slot.status === "available" &&
-                          slot.isPeak &&
-                          "border-amber-200 bg-amber-50/70 text-foreground hover:border-green-500 hover:bg-green-50 dark:border-amber-900/60 dark:bg-amber-950/25 dark:hover:border-green-500",
-                        !isSelected &&
-                          slot.status === "available" &&
-                          !slot.isPeak &&
-                          "border-green-100 bg-white text-foreground hover:border-green-500 hover:bg-green-50/70 dark:border-green-950 dark:bg-[#08110c] dark:hover:border-green-500",
-                        !isSelected &&
-                          isHeldByMe &&
-                          "border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200",
-                        isHeldByOther &&
-                          "cursor-not-allowed border-orange-200 bg-orange-50/70 text-orange-700 opacity-75 dark:border-orange-900/50 dark:bg-orange-950/30 dark:text-orange-300",
-                        slot.status === "booked" &&
-                          "cursor-not-allowed border-border bg-muted text-muted-foreground line-through opacity-60",
-                        slot.status === "past" &&
-                          "cursor-not-allowed border-border/60 bg-muted/50 text-muted-foreground/60 opacity-50"
-                      )}
-                    >
-                      <span className="flex items-center gap-0.5 text-xs font-semibold tabular-nums">
-                        {slot.startTime}
-                        {slot.isPeak && !isDisabled && (
-                          <Flame
+                      return (
+                        <button
+                          key={slot.startTime}
+                          type="button"
+                          disabled={!selectable}
+                          onClick={() => handleSlotClick(slot)}
+                          data-testid={`slot-btn-${slot.startTime}`}
+                          title={`${slot.startTime} — ${formatVnd(slot.price)}${slot.isPeak ? " (Cao điểm)" : ""}`}
+                          className={cn(
+                            "relative flex flex-col items-center justify-center rounded-md border py-1.5 text-center transition active:scale-[0.97]",
+                            isSelected &&
+                              "border-emerald-600 bg-emerald-600 text-white shadow-2xs",
+                            !isSelected &&
+                              isHeldByMe &&
+                              "border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200",
+                            !isSelected &&
+                              slot.status === "available" &&
+                              "border-border bg-background text-foreground hover:border-emerald-500/70 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20",
+                            isHeldByOther &&
+                              "cursor-not-allowed border-amber-200/70 bg-amber-50/40 text-amber-700/70 dark:border-amber-900/50 dark:bg-amber-950/20",
+                            isBooked &&
+                              "cursor-not-allowed border-transparent bg-muted/70 text-muted-foreground/60 line-through",
+                            isPast &&
+                              "cursor-not-allowed border-transparent bg-muted/30 text-muted-foreground/40"
+                          )}
+                        >
+                          <span className="text-xs font-semibold tabular-nums leading-tight">
+                            {slot.startTime}
+                          </span>
+                          <span
                             className={cn(
-                              "size-2.5",
-                              isSelected
-                                ? "text-amber-200 dark:text-green-950"
-                                : "text-amber-500"
+                              "text-[10px] tabular-nums leading-tight",
+                              isSelected ? "text-emerald-100" : "text-muted-foreground"
                             )}
-                          />
-                        )}
-                      </span>
-                      <span
-                        className={cn(
-                          "mt-0.5 text-[10px] tabular-nums",
-                          isSelected
-                            ? "text-green-50 dark:text-green-950/90"
-                            : "text-muted-foreground"
-                        )}
-                      >
-                        {slot.status === "booked"
-                          ? "Đã đặt"
-                          : isHeldByOther
-                            ? "Đang giữ"
-                            : slot.status === "past"
-                              ? "Đã qua"
-                              : formatCompactK(slot.price)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                          >
+                            {isBooked
+                              ? "Đã đặt"
+                              : isHeldByOther
+                                ? "Đang giữ"
+                                : isHeldByMe
+                                  ? "Đang giữ"
+                                  : `${Math.round(slot.price / 1000)}k`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
 
-              {/* Legend */}
-              <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-1 text-[11px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs border border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]" />
+              {/* Simplified 3-state legend */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full border border-border bg-background" />
                   Trống
                 </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs bg-green-600 dark:bg-green-500" />
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-emerald-600" />
                   Đang chọn
                 </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs border border-amber-300 bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60" />
-                  Cao điểm 17h–21h
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs border border-orange-300 bg-orange-100 dark:border-orange-800 dark:bg-orange-950/50" />
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-amber-400" />
                   Đang giữ chỗ
                 </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs bg-muted-foreground/30" />
-                  Đã đặt
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-2.5 rounded-xs bg-muted-foreground/15" />
-                  Đã qua
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-muted-foreground/30" />
+                  Đã kín
                 </span>
               </div>
-            </>
+            </div>
           )}
         </div>
 
-        <Separator className="bg-green-100 dark:bg-green-950" />
-
-        {/* Extras steppers */}
-        <div className="space-y-2.5">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Thuê phụ kiện thêm (tùy chọn)
-          </span>
-          <div className="space-y-2 rounded-xl border border-green-100 bg-[#fafdfb] p-3 dark:border-green-950 dark:bg-[#08110c]">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-medium text-foreground">Thuê vợt cầu lông</p>
-                <p className="text-xs text-muted-foreground">
-                  {formatVnd(RACKET_UNIT_PRICE)}/chiếc
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Giảm số lượng vợt"
-                  disabled={isMaintenance || racketCount <= 0}
-                  onClick={() => setRacketCount((c) => Math.max(0, c - 1))}
-                >
-                  <Minus className="size-3" />
-                </Button>
-                <span className="w-6 text-center text-sm font-semibold tabular-nums">
-                  {racketCount}
+        {/* Section 3: Collapsible Extras (keeps widget compact by default) */}
+        <Collapsible open={extrasOpen || extrasCount > 0} onOpenChange={setExtrasOpen}>
+          <div className="px-5 py-3">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between text-left text-xs font-medium text-foreground hover:text-emerald-700"
+              >
+                <span>
+                  Thuê thêm vợt / ống cầu
+                  {extrasCount > 0 && (
+                    <span className="ml-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                      {extrasCount} món
+                    </span>
+                  )}
                 </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Tăng số lượng vợt"
-                  disabled={isMaintenance || racketCount >= MAX_EXTRAS_QTY}
-                  onClick={() => setRacketCount((c) => Math.min(MAX_EXTRAS_QTY, c + 1))}
-                >
-                  <Plus className="size-3" />
-                </Button>
-              </div>
-            </div>
+                <ChevronDown
+                  className={cn(
+                    "size-4 text-muted-foreground transition-transform",
+                    (extrasOpen || extrasCount > 0) && "rotate-180"
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
 
-            <Separator className="bg-green-100/80 dark:bg-green-950" />
-
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-medium text-foreground">Ống cầu tiêu chuẩn</p>
-                <p className="text-xs text-muted-foreground">
-                  {formatVnd(SHUTTLECOCK_UNIT_PRICE)}/ống
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Giảm số ống cầu"
-                  disabled={isMaintenance || shuttlecockTubes <= 0}
-                  onClick={() => setShuttlecockTubes((c) => Math.max(0, c - 1))}
-                >
-                  <Minus className="size-3" />
-                </Button>
-                <span className="w-6 text-center text-sm font-semibold tabular-nums">
-                  {shuttlecockTubes}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Tăng số ống cầu"
-                  disabled={isMaintenance || shuttlecockTubes >= MAX_EXTRAS_QTY}
-                  onClick={() => setShuttlecockTubes((c) => Math.min(MAX_EXTRAS_QTY, c + 1))}
-                >
-                  <Plus className="size-3" />
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Quote Card */}
-        {hasSelection && !isMaintenance && (
-          <div className="space-y-2 rounded-xl border border-green-200/80 bg-[#fafdfb] p-3.5 text-sm dark:border-green-900 dark:bg-[#08110c]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Báo giá dự kiến
-              </span>
-              {quoteQuery.isFetching && (
-                <Loader2 className="size-3.5 animate-spin text-green-600 dark:text-green-400" />
-              )}
-            </div>
-
-            {quoteQuery.isLoading && !quoteQuery.data ? (
-              <div className="space-y-2">
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-5 w-full" />
-              </div>
-            ) : quoteQuery.isError ? (
-              <p className="text-xs text-destructive">
-                {getApiErrorMessage(quoteQuery.error, "Không tính được báo giá")}
-              </p>
-            ) : quoteQuery.data ? (
-              <div className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>
-                    Tiền sân ({quoteQuery.data.durationHours}h
-                    {quoteQuery.data.breakdown.normalHours > 0
-                      ? ` · ${quoteQuery.data.breakdown.normalHours}h thường`
-                      : ""}
-                    {quoteQuery.data.breakdown.peakHours > 0
-                      ? ` · ${quoteQuery.data.breakdown.peakHours}h cao điểm`
-                      : ""}
-                    )
-                  </span>
-                  <span className="font-medium tabular-nums text-foreground">
-                    {formatVnd(quoteQuery.data.courtPrice)}
-                  </span>
+            <CollapsibleContent className="space-y-2.5 pt-3">
+              <div className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Thuê vợt cầu lông</p>
+                  <p className="text-[11px] text-muted-foreground">25.000đ / cây</p>
                 </div>
-
-                {quoteQuery.data.discountPercent > 0 && (
-                  <div className="flex items-center justify-between text-green-700 dark:text-green-400">
-                    <span className="inline-flex items-center gap-1.5">
-                      Ưu đãi đặt ≥ 2 giờ
-                      <Badge
-                        variant="outline"
-                        className="h-4 border-green-200 bg-green-100 px-1.5 text-[10px] text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-300"
-                      >
-                        -{quoteQuery.data.discountPercent}%
-                      </Badge>
-                    </span>
-                    <span className="font-medium tabular-nums">
-                      -{formatVnd(quoteQuery.data.discountAmount)}
-                    </span>
-                  </div>
-                )}
-
-                {quoteQuery.data.extrasTotal > 0 && (
-                  <div className="flex items-center justify-between text-muted-foreground">
-                    <span>Phụ kiện thuê thêm</span>
-                    <span className="font-medium tabular-nums text-foreground">
-                      {formatVnd(quoteQuery.data.extrasTotal)}
-                    </span>
-                  </div>
-                )}
-
-                <Separator className="my-2 bg-green-100 dark:bg-green-950" />
-
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-semibold text-foreground">Tổng cộng</span>
-                  <span className="text-base font-bold tabular-nums text-green-700 dark:text-green-400">
-                    {formatVnd(quoteQuery.data.totalPrice)}
-                  </span>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        )}
-
-        {/* Auth gate / Hold gate / Booking Form */}
-        {!isMaintenance && (
-          <>
-            {!user ? (
-              <div className="space-y-3 rounded-xl border border-dashed border-green-200 bg-green-50/50 p-4 text-center dark:border-green-900 dark:bg-green-950/30">
-                <p className="text-sm font-medium text-foreground">
-                  Đăng nhập để giữ chỗ và đặt sân ngay
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Hệ thống sẽ giữ khung giờ cho bạn trong 5 phút để điền thông tin đặt sân.
-                </p>
-                <Button
-                  asChild
-                  className="h-9 w-full bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
-                >
-                  <Link href="/login">
-                    <LogIn className="size-4" />
-                    Đăng nhập ngay
-                  </Link>
-                </Button>
-              </div>
-            ) : !hasSelection ? (
-              <p className="rounded-xl border border-dashed border-green-200/80 bg-[#fafdfb] px-3 py-3 text-center text-xs text-muted-foreground dark:border-green-950 dark:bg-[#08110c]">
-                Chọn ít nhất 1 khung giờ trống ở trên để bắt đầu đặt sân.
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {/* 5-minute hold gate (hidden when holdEnabled === false) */}
-                {holdEnabled && !activeHold && (
+                <div className="flex items-center gap-2">
                   <Button
                     type="button"
-                    data-testid="hold-slots-btn"
-                    disabled={holdMutation.isPending}
-                    onClick={handleAcquireHold}
-                    className="h-10 w-full bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
+                    size="icon"
+                    variant="outline"
+                    className="size-7"
+                    disabled={racketCount <= 0 || isMaintenance}
+                    onClick={() => setRacketCount((v) => Math.max(0, v - 1))}
+                    data-testid="racket-dec"
+                    aria-label="Giảm số lượng vợt"
                   >
-                    {holdMutation.isPending ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" />
-                        Đang giữ chỗ...
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="size-4" />
-                        Giữ chỗ (5 phút)
-                      </>
-                    )}
+                    <Minus className="size-3" />
                   </Button>
-                )}
+                  <span className="w-5 text-center text-xs font-semibold tabular-nums">
+                    {racketCount}
+                  </span>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    className="size-7"
+                    disabled={racketCount >= 10 || isMaintenance}
+                    onClick={() => setRacketCount((v) => Math.min(10, v + 1))}
+                    data-testid="racket-inc"
+                    aria-label="Tăng số lượng vợt"
+                  >
+                    <Plus className="size-3" />
+                  </Button>
+                </div>
+              </div>
 
-                {holdEnabled && activeHold && (
-                  <div className="relative overflow-hidden rounded-xl border border-green-300 bg-green-50/75 p-3.5 dark:border-green-800 dark:bg-green-950/40">
-                    <BorderBeam size={72} duration={6} colorFrom="#16a34a" colorTo="#34d399" />
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="flex size-7 items-center justify-center rounded-full bg-green-600/15 text-green-700 dark:bg-green-500/20 dark:text-green-300">
-                          <Clock className="size-3.5" />
-                        </span>
-                        <div>
-                          <p className="text-xs font-semibold text-green-900 dark:text-green-200">
-                            Đang giữ chỗ {activeHold.startTime} – {activeHold.endTime}
-                          </p>
-                          <p className="text-[11px] text-green-700/80 dark:text-green-300/80">
-                            Hoàn tất thông tin trước khi hết giờ
-                          </p>
+              <div className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="text-xs font-medium text-foreground">Ống cầu lông</p>
+                  <p className="text-[11px] text-muted-foreground">220.000đ / ống</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    className="size-7"
+                    disabled={shuttlecockTubes <= 0 || isMaintenance}
+                    onClick={() => setShuttlecockTubes((v) => Math.max(0, v - 1))}
+                    data-testid="tube-dec"
+                    aria-label="Giảm số lượng ống cầu"
+                  >
+                    <Minus className="size-3" />
+                  </Button>
+                  <span className="w-5 text-center text-xs font-semibold tabular-nums">
+                    {shuttlecockTubes}
+                  </span>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    className="size-7"
+                    disabled={shuttlecockTubes >= 10 || isMaintenance}
+                    onClick={() => setShuttlecockTubes((v) => Math.min(10, v + 1))}
+                    data-testid="tube-inc"
+                    aria-label="Tăng số lượng ống cầu"
+                  >
+                    <Plus className="size-3" />
+                  </Button>
+                </div>
+              </div>
+            </CollapsibleContent>
+          </div>
+        </Collapsible>
+
+        {/* Section 4: Live Price Breakdown + Hold Focal Point + Form */}
+        <div className="space-y-4 p-5">
+          {selectionRange && quoteData && (
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between text-muted-foreground">
+                <span>
+                  Tiền sân ({quoteData.durationHours}h
+                  {quoteData.breakdown.peakHours > 0
+                    ? ` · ${quoteData.breakdown.peakHours}h cao điểm`
+                    : ""}
+                  )
+                </span>
+                <span className="tabular-nums text-foreground">
+                  {formatVnd(quoteData.courtPrice)}
+                </span>
+              </div>
+              {quoteData.discountAmount > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>Giảm giá {quoteData.discountPercent}% (≥ 2h)</span>
+                  <span className="tabular-nums">-{formatVnd(quoteData.discountAmount)}</span>
+                </div>
+              )}
+              {quoteData.extrasTotal > 0 && (
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Phụ kiện</span>
+                  <span className="tabular-nums text-foreground">
+                    {formatVnd(quoteData.extrasTotal)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-baseline justify-between border-t border-border/70 pt-2">
+                <span className="text-sm font-semibold text-foreground">Tổng cộng</span>
+                <span
+                  className={cn(
+                    "text-xl font-bold tabular-nums text-foreground",
+                    quoteFetching && "opacity-60"
+                  )}
+                  data-testid="booking-total-price"
+                >
+                  {formatVnd(quoteData.totalPrice)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {!isMaintenance && (
+            <>
+              {!user ? (
+                <Button asChild variant="outline" className="w-full gap-1.5">
+                  <Link href="/login">
+                    <LogIn className="size-4" />
+                    Đăng nhập để giữ chỗ &amp; đặt sân
+                  </Link>
+                </Button>
+              ) : !selectionRange ? (
+                <p className="text-center text-xs text-muted-foreground">
+                  Chạm vào khung giờ trống ở trên để bắt đầu đặt sân.
+                </p>
+              ) : (
+                <>
+                  {/* Active 5-minute Hold Strip — THE ONLY BorderBeam on this widget */}
+                  {holdEnabled && activeHold && (
+                    <div className="relative overflow-hidden rounded-lg border border-emerald-500/40 bg-emerald-50/60 p-3 dark:bg-emerald-950/30">
+                      <BorderBeam
+                        size={72}
+                        duration={6}
+                        colorFrom="#16a34a"
+                        colorTo="#10b981"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Clock className="size-4 text-emerald-700 dark:text-emerald-400" />
+                          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                            Đang khóa sân {activeHold.startTime}–{activeHold.endTime}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300"
+                            data-testid="hold-countdown"
+                          >
+                            {formatCountdown(remainingMs)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void releaseHoldBestEffort(activeHold, true)}
+                            aria-label="Hủy giữ chỗ"
+                            className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                          >
+                            <X className="size-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <span
-                        data-testid="hold-countdown"
-                        className="rounded-md bg-white/90 px-2 py-1 font-mono text-sm font-bold tabular-nums text-green-700 shadow-2xs dark:bg-[#08110c] dark:text-green-400"
-                      >
-                        {formatCountdown(remainingMs)}
-                      </span>
+                      <Progress value={holdProgress} className="mt-2 h-1" />
                     </div>
+                  )}
 
-                    <Progress
-                      value={holdProgress}
-                      className="mt-2.5 h-1.5 bg-green-200/80 dark:bg-green-900"
-                    />
-
-                    <div className="mt-2 flex justify-end">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        data-testid="release-hold-btn"
-                        onClick={() => releaseHoldBestEffort()}
-                        className="h-6 text-xs text-green-800 hover:bg-green-200/60 hover:text-green-950 dark:text-green-300 dark:hover:bg-green-900/60"
-                      >
-                        <X className="size-3" />
-                        Hủy giữ chỗ
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Customer Booking Form */}
-                {showBookingForm && (
-                  <form onSubmit={handleSubmit(onSubmitBooking)} className="space-y-3" noValidate>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="booking-customer-name" className="text-xs font-medium">
-                        Họ và tên người đặt <span className="text-destructive">*</span>
-                      </Label>
-                      <Input
-                        id="booking-customer-name"
-                        data-testid="booking-customer-name"
-                        placeholder="Nguyễn Văn An"
-                        aria-invalid={Boolean(errors.customerName)}
-                        {...register("customerName")}
-                        className="h-9 border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]"
-                      />
-                      {errors.customerName && (
-                        <p className="text-xs text-destructive">{errors.customerName.message}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label htmlFor="booking-customer-phone" className="text-xs font-medium">
-                        Số điện thoại liên hệ <span className="text-destructive">*</span>
-                      </Label>
-                      <Input
-                        id="booking-customer-phone"
-                        data-testid="booking-customer-phone"
-                        type="tel"
-                        placeholder="0912345678"
-                        aria-invalid={Boolean(errors.customerPhone)}
-                        {...register("customerPhone")}
-                        className="h-9 border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]"
-                      />
-                      {errors.customerPhone && (
-                        <p className="text-xs text-destructive">{errors.customerPhone.message}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label htmlFor="booking-note" className="text-xs font-medium">
-                        Ghi chú cho chủ sân (tùy chọn)
-                      </Label>
-                      <Textarea
-                        id="booking-note"
-                        data-testid="booking-note"
-                        rows={2}
-                        placeholder="VD: Chuẩn bị giúp 2 vợt nhẹ..."
-                        aria-invalid={Boolean(errors.note)}
-                        {...register("note")}
-                        className="min-h-16 resize-none border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]"
-                      />
-                      {errors.note && (
-                        <p className="text-xs text-destructive">{errors.note.message}</p>
-                      )}
-                    </div>
-
+                  {holdEnabled && !activeHold && (
                     <Button
-                      type="submit"
-                      data-testid="booking-submit-btn"
-                      disabled={createBookingMutation.isPending}
-                      className="h-10 w-full bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
+                      type="button"
+                      className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.99]"
+                      disabled={holdMutation.isPending}
+                      onClick={handleRequestHold}
+                      data-testid="hold-slot-btn"
                     >
-                      {createBookingMutation.isPending ? (
-                        <>
-                          <Loader2 className="size-4 animate-spin" />
-                          Đang tạo đơn đặt sân...
-                        </>
+                      {holdMutation.isPending ? (
+                        <Loader2 className="size-4 animate-spin" />
                       ) : (
-                        <>
-                          Xác nhận đặt sân
-                          {quoteQuery.data ? ` · ${formatVnd(quoteQuery.data.totalPrice)}` : ""}
-                        </>
+                        <Lock className="size-4" />
                       )}
+                      Giữ chỗ 5 phút · {selectionRange.startTime}–{selectionRange.endTime}
                     </Button>
-                  </form>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
+                  )}
+
+                  {canFillForm && (
+                    <form onSubmit={handleSubmit(onSubmitBooking)} className="space-y-3 pt-1">
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label htmlFor="customerName" className="text-xs">
+                            Họ tên *
+                          </Label>
+                          <Input
+                            id="customerName"
+                            placeholder="Nguyễn Văn A"
+                            {...register("customerName")}
+                            data-testid="customer-name-input"
+                            className="h-9 text-sm"
+                          />
+                          {errors.customerName && (
+                            <p className="text-[11px] text-destructive">
+                              {errors.customerName.message}
+                            </p>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="customerPhone" className="text-xs">
+                            Số điện thoại *
+                          </Label>
+                          <Input
+                            id="customerPhone"
+                            placeholder="0912345678"
+                            {...register("customerPhone")}
+                            data-testid="customer-phone-input"
+                            className="h-9 text-sm tabular-nums"
+                          />
+                          {errors.customerPhone && (
+                            <p className="text-[11px] text-destructive">
+                              {errors.customerPhone.message}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label htmlFor="bookingNote" className="text-xs">
+                          Ghi chú (tuỳ chọn)
+                        </Label>
+                        <Textarea
+                          id="bookingNote"
+                          rows={2}
+                          maxLength={300}
+                          placeholder="VD: Cho mượn 2 vợt nhẹ..."
+                          {...register("note")}
+                          className="text-sm"
+                        />
+                        {errors.note && (
+                          <p className="text-[11px] text-destructive">{errors.note.message}</p>
+                        )}
+                      </div>
+
+                      <Button
+                        type="submit"
+                        disabled={bookingMutation.isPending}
+                        data-testid="booking-submit-btn"
+                        className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.99]"
+                      >
+                        {bookingMutation.isPending && <Loader2 className="size-4 animate-spin" />}
+                        Xác nhận đặt sân
+                        {quoteData ? ` · ${formatVnd(quoteData.totalPrice)}` : ""}
+                      </Button>
+                    </form>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
