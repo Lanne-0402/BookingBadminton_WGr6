@@ -1,486 +1,443 @@
 "use client";
 
+import Link from "next/link";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import toast from "react-hot-toast";
 import {
-  Activity,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  PolarAngleAxis,
+  RadialBar,
+  RadialBarChart,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   AlertTriangle,
-  BarChart3,
-  ClipboardList,
-  DollarSign,
-  Layers,
+  ArrowUpRight,
+  Download,
   RefreshCw,
   Trophy,
 } from "lucide-react";
-import type { BookingStatus } from "@/types";
 import { getApiErrorMessage, getStatsOverview } from "@/lib/bookingApi";
 import { BOOKING_STATUS_META, formatDateVN, formatVnd } from "@/lib/bookingFormat";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
+import { exportStatsToExcelCsv } from "@/lib/bookingExport";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { cn } from "@/lib/utils";
 
-const STATUS_ORDER: BookingStatus[] = ["PENDING", "CONFIRMED", "COMPLETED", "CANCELLED"];
+const revenueChartConfig = {
+  revenue: {
+    label: "Doanh thu",
+    color: "#16a34a",
+  },
+} satisfies ChartConfig;
 
-function formatShortDay(dateStr: string): string {
-  const parts = dateStr.split("-");
-  if (parts.length !== 3) return dateStr;
-  return `${parts[2]}/${parts[1]}`;
+const occupancyChartConfig = {
+  occupancy: {
+    label: "Lấp đầy",
+    color: "#16a34a",
+  },
+} satisfies ChartConfig;
+
+function formatShortDay(ymd: string): string {
+  const parts = ymd.split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}` : ymd;
 }
 
-function formatCompactRevenue(amount: number): string {
-  if (amount <= 0) return "0đ";
-  if (amount >= 1_000_000) {
-    const millions = amount / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}tr`;
-  }
-  if (amount >= 1_000) {
-    return `${Math.round(amount / 1_000)}k`;
-  }
-  return formatVnd(amount);
+function formatCompactVnd(val: number): string {
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1).replace(/\.0$/, "")}tr`;
+  if (val >= 1_000) return `${Math.round(val / 1_000)}k`;
+  return `${val}`;
 }
 
 export default function AdminStatsPage() {
-  const statsQuery = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["stats-overview"],
     queryFn: getStatsOverview,
+    staleTime: 20_000,
   });
 
-  const stats = statsQuery.data;
+  const last7ChartData = useMemo(
+    () =>
+      (data?.revenueLast7Days ?? []).map((item) => ({
+        date: item.date,
+        day: formatShortDay(item.date),
+        revenue: item.revenue,
+        bookingCount: item.bookingCount,
+      })),
+    [data?.revenueLast7Days]
+  );
+
+  const last7Total = useMemo(
+    () => last7ChartData.reduce((acc, row) => acc + row.revenue, 0),
+    [last7ChartData]
+  );
+
+  const occupancyData = useMemo(
+    () => [
+      {
+        name: "occupancy",
+        value: Math.min(100, Math.max(0, data?.today.occupancyRate ?? 0)),
+        fill: "#16a34a",
+      },
+    ],
+    [data?.today.occupancyRate]
+  );
+
+  const maxCourtRevenue = useMemo(
+    () => Math.max(1, ...(data?.topCourts ?? []).map((c) => c.revenue)),
+    [data?.topCourts]
+  );
+
+  if (isLoading) {
+    return (
+      <div className="space-y-5">
+        <div className="flex items-center justify-between">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-8 w-36" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Skeleton className="h-48 rounded-xl lg:col-span-5" />
+          <Skeleton className="h-48 rounded-xl lg:col-span-4" />
+          <Skeleton className="h-48 rounded-xl lg:col-span-3" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Skeleton className="h-72 rounded-xl lg:col-span-8" />
+          <Skeleton className="h-72 rounded-xl lg:col-span-4" />
+        </div>
+      </div>
+    );
+  }
+
+  if (isError || !data) {
+    return (
+      <Alert variant="destructive">
+        <AlertTriangle className="size-4" />
+        <AlertTitle>Không tải được thống kê tổng quan</AlertTitle>
+        <AlertDescription className="flex items-center justify-between gap-2">
+          <span>{getApiErrorMessage(error)}</span>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>
+            Thử lại
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  const paidRevenue = data.paymentSummary?.paidRevenue ?? 0;
+  const unpaidRevenue = data.paymentSummary?.unpaidRevenue ?? 0;
+  const refundedAmount = data.paymentSummary?.refundedAmount ?? 0;
+  const pendingCount = data.bookingsByStatus.PENDING ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-            Thống kê hệ thống
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Tổng quan vận hành &amp; Doanh thu
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Tổng quan doanh thu, tỷ lệ lấp đầy hôm nay và top sân có hiệu suất cao nhất.
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Cập nhật ngày {formatDateVN(data.today.date)} · Doanh thu tính từ đơn Đã xác nhận &amp; Hoàn thành.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={statsQuery.isFetching}
-          onClick={() => void statsQuery.refetch()}
-          className="w-fit border-green-200 hover:bg-green-50 dark:border-green-900 dark:hover:bg-green-950/60"
-        >
-          <RefreshCw className={cn("size-3.5", statsQuery.isFetching && "animate-spin")} />
-          Làm mới số liệu
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => {
+              exportStatsToExcelCsv(data);
+              toast.success("Đã xuất báo cáo doanh thu CSV/Excel");
+            }}
+          >
+            <Download className="size-3.5" />
+            Xuất báo cáo
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1.5 text-xs text-muted-foreground"
+            onClick={() => refetch()}
+            disabled={isFetching}
+          >
+            <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
+            Làm mới
+          </Button>
+        </div>
       </div>
 
-      {/* Loading State */}
-      {statsQuery.isLoading ? (
-        <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <Card
-                key={idx}
-                className="border border-green-100 bg-white dark:border-green-950 dark:bg-[#0f1c15]"
-              >
-                <CardHeader className="pb-2">
-                  <Skeleton className="h-4 w-28" />
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <Skeleton className="h-8 w-36" />
-                  <Skeleton className="h-3 w-40" />
-                </CardContent>
-              </Card>
-            ))}
+      {/* ROW 1: Asymmetric 12-col Bento (5 Hero Revenue + 4 Radial Gauge + 3 Stacked Secondary) */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* 5 cols: FOCAL HERO REVENUE CARD (only BorderBeam on page) */}
+        <div
+          className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-emerald-600/30 bg-gradient-to-br from-emerald-950 via-emerald-950 to-slate-950 p-6 text-white shadow-sm lg:col-span-5"
+          data-testid="stats-total-revenue"
+          data-value={data.totalRevenue}
+          aria-label={`Tổng doanh thu ${formatVnd(data.totalRevenue)}`}
+        >
+          <BorderBeam size={110} duration={9} colorFrom="#22c55e" colorTo="#10b981" />
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-emerald-300/80">
+              Tổng doanh thu ghi nhận
+            </p>
+            <div className="mt-2 flex items-baseline gap-1 text-4xl font-bold tracking-tight tabular-nums sm:text-5xl">
+              {data.totalRevenue > 0 ? (
+                <>
+                  <NumberTicker
+                    value={data.totalRevenue}
+                    className="text-white"
+                  />
+                  <span className="text-2xl font-semibold text-emerald-300">đ</span>
+                </>
+              ) : (
+                <span>0đ</span>
+              )}
+            </div>
+            <p className="mt-1.5 text-xs text-emerald-200/75 tabular-nums">
+              7 ngày qua đóng góp{" "}
+              <span className="font-semibold text-white">{formatVnd(last7Total)}</span>
+            </p>
           </div>
-          <Card className="border border-green-100 bg-white dark:border-green-950 dark:bg-[#0f1c15]">
-            <CardHeader>
-              <Skeleton className="h-5 w-48" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-52 w-full rounded-xl" />
-            </CardContent>
-          </Card>
-          <Card className="border border-green-100 bg-white dark:border-green-950 dark:bg-[#0f1c15]">
-            <CardHeader>
-              <Skeleton className="h-5 w-44" />
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {Array.from({ length: 4 }).map((_, idx) => (
-                <Skeleton key={idx} className="h-9 w-full" />
-              ))}
-            </CardContent>
-          </Card>
+
+          <div className="mt-5 grid grid-cols-3 gap-2 border-t border-white/10 pt-3.5 text-xs">
+            <div>
+              <p className="text-[11px] text-emerald-200/70">Đã thu (QR)</p>
+              <p className="mt-0.5 font-semibold tabular-nums text-emerald-300">
+                {formatCompactVnd(paidRevenue)}đ
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-emerald-200/70">Chờ thu</p>
+              <p className="mt-0.5 font-semibold tabular-nums text-amber-300">
+                {formatCompactVnd(unpaidRevenue)}đ
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-emerald-200/70">Hoàn tiền</p>
+              <p className="mt-0.5 font-semibold tabular-nums text-slate-300">
+                {formatCompactVnd(refundedAmount)}đ
+              </p>
+            </div>
+          </div>
         </div>
-      ) : statsQuery.isError ? (
-        <Alert variant="destructive">
-          <AlertTriangle className="size-4" />
-          <AlertTitle>Không tải được dữ liệu thống kê</AlertTitle>
-          <AlertDescription className="flex flex-col gap-2">
-            <span>
-              {getApiErrorMessage(statsQuery.error, "Vui lòng kiểm tra quyền quản trị hoặc thử lại")}
+
+        {/* 4 cols: FOCAL #2 TODAY OCCUPANCY RADIAL GAUGE */}
+        <div
+          className="flex flex-col justify-between rounded-xl border border-border bg-card p-5 lg:col-span-4"
+          data-testid="stats-today-occupancy"
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Tỷ lệ lấp đầy hôm nay
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                {formatDateVN(data.today.date)}
+              </p>
+            </div>
+            <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-foreground">
+              {data.today.bookedHours}/{data.today.totalAvailableHours}h
             </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void statsQuery.refetch()}
-              className="w-fit"
-            >
-              <RefreshCw className="size-3" />
-              Thử lại
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : stats ? (
-        <>
-          {/* 4 KPI Cards */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* KPI 1: Total Revenue */}
-            <Card className="relative overflow-hidden border border-green-200 bg-white shadow-xs dark:border-green-900 dark:bg-[#0f1c15]">
-              <BorderBeam size={84} duration={7} colorFrom="#16a34a" colorTo="#34d399" />
-              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-1">
-                <CardDescription className="text-xs font-semibold uppercase tracking-wide">
-                  Tổng doanh thu
-                </CardDescription>
-                <span className="flex size-8 items-center justify-center rounded-lg bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400">
-                  <DollarSign className="size-4" />
-                </span>
-              </CardHeader>
-              <CardContent>
-                <div
-                  data-testid="stats-total-revenue"
-                  data-value={stats.totalRevenue}
-                  aria-label={formatVnd(stats.totalRevenue)}
-                  className="text-2xl font-bold tracking-tight tabular-nums text-green-700 dark:text-green-400"
-                >
-                  {stats.totalRevenue === 0 ? (
-                    <span>0đ</span>
-                  ) : (
-                    <>
-                      <NumberTicker
-                        value={stats.totalRevenue}
-                        className="tracking-normal text-green-700 dark:text-green-400"
-                      />
-                      <span>đ</span>
-                    </>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Tính từ đơn Đã xác nhận &amp; Hoàn thành
-                </p>
-              </CardContent>
-            </Card>
-
-            {/* KPI 2: Total Bookings */}
-            <Card className="border border-green-100 bg-white shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-1">
-                <CardDescription className="text-xs font-semibold uppercase tracking-wide">
-                  Tổng số đơn
-                </CardDescription>
-                <span className="flex size-8 items-center justify-center rounded-lg bg-green-50 text-green-700 dark:bg-green-950/70 dark:text-green-400">
-                  <ClipboardList className="size-4" />
-                </span>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                  {stats.totalBookings === 0 ? (
-                    <span>0</span>
-                  ) : (
-                    <NumberTicker
-                      value={stats.totalBookings}
-                      className="tracking-normal text-foreground dark:text-foreground"
-                    />
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Toàn bộ đơn đặt trong hệ thống
-                </p>
-              </CardContent>
-            </Card>
-
-            {/* KPI 3: Today Occupancy */}
-            <Card className="border border-green-100 bg-white shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-1">
-                <CardDescription className="text-xs font-semibold uppercase tracking-wide">
-                  Lấp đầy hôm nay
-                </CardDescription>
-                <span className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-400">
-                  <Activity className="size-4" />
-                </span>
-              </CardHeader>
-              <CardContent>
-                <div
-                  data-testid="stats-occupancy-rate"
-                  className="text-2xl font-bold tracking-tight tabular-nums text-foreground"
-                >
-                  {stats.today.occupancyRate}%
-                </div>
-                <Progress
-                  value={Math.min(100, Math.max(0, stats.today.occupancyRate))}
-                  className="mt-2 h-2 bg-green-100 dark:bg-green-950"
-                />
-                <p className="mt-1.5 text-xs tabular-nums text-muted-foreground">
-                  {stats.today.bookedHours} / {stats.today.totalAvailableHours} giờ ·{" "}
-                  {formatDateVN(stats.today.date)}
-                </p>
-              </CardContent>
-            </Card>
-
-            {/* KPI 4: Status Breakdown */}
-            <Card className="border border-green-100 bg-white shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 pb-1">
-                <CardDescription className="text-xs font-semibold uppercase tracking-wide">
-                  Phân bổ trạng thái
-                </CardDescription>
-                <span className="flex size-8 items-center justify-center rounded-lg bg-green-50 text-green-700 dark:bg-green-950/70 dark:text-green-400">
-                  <Layers className="size-4" />
-                </span>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {STATUS_ORDER.map((statusKey) => {
-                    const meta = BOOKING_STATUS_META[statusKey];
-                    const count = stats.bookingsByStatus[statusKey] ?? 0;
-                    return (
-                      <Badge
-                        key={statusKey}
-                        variant="outline"
-                        className={cn(
-                          "h-auto w-full justify-between rounded-md px-2 py-1 text-[11px]",
-                          meta.badgeClassName
-                        )}
-                      >
-                        <span className="truncate">{meta.label}</span>
-                        <span className="font-mono font-bold tabular-nums">{count}</span>
-                      </Badge>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
           </div>
 
-          {/* 7-Day Revenue Bar Chart */}
-          <Card
-            data-testid="stats-7day-chart"
-            className="border border-green-100 bg-white shadow-xs dark:border-green-950 dark:bg-[#0f1c15]"
-          >
-            <CardHeader className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base font-semibold">
-                  <BarChart3 className="size-4 text-green-600 dark:text-green-400" />
-                  Doanh thu 7 ngày gần nhất
-                </CardTitle>
-                <CardDescription>
-                  Thống kê theo ngày giờ Việt Nam (UTC+7), gồm đơn Đã xác nhận &amp; Hoàn thành.
-                </CardDescription>
-              </div>
-              <span className="text-sm font-semibold tabular-nums text-green-700 dark:text-green-400">
-                Tổng 7 ngày:{" "}
-                {formatVnd(
-                  stats.revenueLast7Days.reduce((acc, day) => acc + day.revenue, 0)
-                )}
+          <div className="relative mx-auto my-1 h-32 w-full max-w-[190px]">
+            <ChartContainer config={occupancyChartConfig} className="h-full w-full">
+              <RadialBarChart
+                data={occupancyData}
+                startAngle={210}
+                endAngle={-30}
+                innerRadius={48}
+                outerRadius={66}
+              >
+                <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
+                <RadialBar dataKey="value" background={{ fill: "var(--muted)" }} cornerRadius={8} />
+              </RadialBarChart>
+            </ChartContainer>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-2">
+              <span className="text-2xl font-bold tabular-nums text-foreground">
+                {data.today.occupancyRate}%
               </span>
-            </CardHeader>
+              <span className="text-[11px] text-muted-foreground">công suất sân</span>
+            </div>
+          </div>
+        </div>
 
-            <CardContent>
-              {(() => {
-                const maxRevenue = Math.max(
-                  ...stats.revenueLast7Days.map((day) => day.revenue),
-                  0
-                );
-                const chartHeight = 160;
-                const barWidth = 44;
-                const gap = 36;
-                const padX = 24;
-                const svgWidth =
-                  padX * 2 +
-                  stats.revenueLast7Days.length * barWidth +
-                  Math.max(0, stats.revenueLast7Days.length - 1) * gap;
+        {/* 3 cols: SECONDARY STACKED METRICS */}
+        <div className="grid gap-4 lg:col-span-3">
+          <div
+            className="flex flex-col justify-between rounded-xl border border-border bg-card p-4"
+            data-testid="stats-total-bookings"
+          >
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Tổng số đơn
+              </span>
+              <span className="text-2xl font-bold tabular-nums text-foreground">
+                {data.totalBookings}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              {(["CONFIRMED", "COMPLETED", "PENDING", "CANCELLED"] as const).map((st) => (
+                <span key={st} className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1">
+                    <span className={cn("size-1.5 rounded-full", BOOKING_STATUS_META[st].dotClassName)} />
+                    {BOOKING_STATUS_META[st].label}
+                  </span>
+                  <span className="font-semibold tabular-nums text-foreground">
+                    {data.bookingsByStatus[st] ?? 0}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
 
+          <Link
+            href="/admin/bookings"
+            className="group flex items-center justify-between rounded-xl border border-border bg-card p-4 transition hover:border-emerald-500/60 hover:bg-muted/30"
+          >
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Cần xử lý ngay</p>
+              <p className="mt-0.5 text-lg font-bold tabular-nums text-foreground">
+                {pendingCount} đơn chờ duyệt
+              </p>
+            </div>
+            <ArrowUpRight className="size-4 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-600" />
+          </Link>
+        </div>
+      </div>
+
+      {/* ROW 2: 8-col Recharts Revenue Bar Chart + 4-col Top 5 Ranked Leaderboard */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div
+          className="rounded-xl border border-border bg-card p-5 lg:col-span-8"
+          data-testid="stats-revenue-chart"
+        >
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Doanh thu 7 ngày gần nhất
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Di chuột vào từng cột để xem doanh thu và số đơn trong ngày
+              </p>
+            </div>
+            <span className="text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {formatVnd(last7Total)}
+            </span>
+          </div>
+
+          <ChartContainer config={revenueChartConfig} className="h-[250px] w-full">
+            <BarChart data={last7ChartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid vertical={false} strokeDasharray="3 3" className="stroke-border/70" />
+              <XAxis
+                dataKey="day"
+                tickLine={false}
+                axisLine={false}
+                tickMargin={8}
+                className="text-xs"
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                width={48}
+                tickFormatter={(v) => formatCompactVnd(Number(v))}
+                className="text-xs tabular-nums"
+              />
+              <ChartTooltip
+                cursor={{ fill: "var(--muted)", opacity: 0.45 }}
+                content={
+                  <ChartTooltipContent
+                    formatter={(value, _name, item) => (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-semibold tabular-nums">
+                          {formatVnd(Number(value))}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {item?.payload?.bookingCount ?? 0} đơn ghi nhận
+                        </span>
+                      </div>
+                    )}
+                  />
+                }
+              />
+              <Bar dataKey="revenue" fill="var(--color-revenue)" radius={[6, 6, 0, 0]} maxBarSize={44} />
+            </BarChart>
+          </ChartContainer>
+        </div>
+
+        {/* 4 cols: Top 5 Courts Ranked Leaderboard */}
+        <div className="rounded-xl border border-border bg-card p-5 lg:col-span-4">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-foreground">Top 5 sân doanh thu cao</h2>
+            <Trophy className="size-4 text-amber-500" />
+          </div>
+
+          {data.topCourts.length === 0 ? (
+            <p className="py-12 text-center text-xs text-muted-foreground">
+              Chưa có dữ liệu doanh thu theo sân.
+            </p>
+          ) : (
+            <div className="space-y-3.5">
+              {data.topCourts.map((court, idx) => {
+                const pct = Math.max(6, Math.round((court.revenue / maxCourtRevenue) * 100));
                 return (
-                  <div className="space-y-3">
-                    <div className="w-full overflow-x-auto">
-                      <svg
-                        viewBox={`0 0 ${svgWidth} ${chartHeight + 56}`}
-                        role="img"
-                        aria-label="Biểu đồ doanh thu 7 ngày gần nhất"
-                        className="h-56 w-full min-w-[480px]"
-                      >
-                        {/* Horizontal subtle grid lines */}
-                        {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                          const y = 24 + chartHeight * (1 - ratio);
-                          return (
-                            <line
-                              key={ratio}
-                              x1={12}
-                              x2={svgWidth - 12}
-                              y1={y}
-                              y2={y}
-                              className="stroke-green-100 dark:stroke-green-950"
-                              strokeDasharray="3 3"
-                              strokeWidth={1}
-                            />
-                          );
-                        })}
-
-                        {/* Baseline */}
-                        <line
-                          x1={12}
-                          x2={svgWidth - 12}
-                          y1={24 + chartHeight}
-                          y2={24 + chartHeight}
-                          className="stroke-green-200 dark:stroke-green-900"
-                          strokeWidth={1.5}
-                        />
-
-                        {stats.revenueLast7Days.map((day, index) => {
-                          const x = padX + index * (barWidth + gap);
-                          const hasRevenue = day.revenue > 0 && maxRevenue > 0;
-                          const computedHeight = hasRevenue
-                            ? Math.max(12, Math.round((day.revenue / maxRevenue) * (chartHeight - 8)))
-                            : 4;
-                          const y = 24 + chartHeight - computedHeight;
-
-                          return (
-                            <g key={day.date}>
-                              <title>
-                                {`${formatDateVN(day.date)}: ${formatVnd(day.revenue)} (${day.bookingCount} đơn)`}
-                              </title>
-                              {/* Bar */}
-                              <rect
-                                x={x}
-                                y={y}
-                                width={barWidth}
-                                height={computedHeight}
-                                rx={hasRevenue ? 6 : 2}
-                                className={
-                                  hasRevenue
-                                    ? "fill-green-600 transition-opacity hover:opacity-85 dark:fill-green-500"
-                                    : "fill-green-200/70 dark:fill-green-950"
-                                }
-                              />
-                              {/* Value label */}
-                              <text
-                                x={x + barWidth / 2}
-                                y={Math.max(14, y - 6)}
-                                textAnchor="middle"
-                                className="fill-foreground text-[11px] font-medium tabular-nums"
-                              >
-                                {formatCompactRevenue(day.revenue)}
-                              </text>
-                              {/* Date dd/MM */}
-                              <text
-                                x={x + barWidth / 2}
-                                y={24 + chartHeight + 18}
-                                textAnchor="middle"
-                                className="fill-muted-foreground text-[11px] font-medium tabular-nums"
-                              >
-                                {formatShortDay(day.date)}
-                              </text>
-                              {/* Booking count */}
-                              <text
-                                x={x + barWidth / 2}
-                                y={24 + chartHeight + 32}
-                                textAnchor="middle"
-                                className="fill-muted-foreground/80 text-[10px] tabular-nums"
-                              >
-                                {day.bookingCount} đơn
-                              </text>
-                            </g>
-                          );
-                        })}
-                      </svg>
+                  <div key={court.courtId} className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <div className="flex min-w-0 items-baseline gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex size-5 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold",
+                            idx === 0
+                              ? "bg-emerald-600 text-white"
+                              : "bg-muted text-muted-foreground"
+                          )}
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-foreground">{court.courtName}</p>
+                          {court.facilityName && (
+                            <p className="truncate text-[11px] text-muted-foreground">
+                              {court.facilityName} · {court.bookingCount} đơn
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                        {formatCompactVnd(court.revenue)}đ
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-all",
+                          idx === 0 ? "bg-emerald-600" : "bg-emerald-500/60"
+                        )}
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
                   </div>
                 );
-              })()}
-            </CardContent>
-          </Card>
-
-          {/* Top 5 Courts Table */}
-          <Card className="overflow-hidden border border-green-100 bg-white shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base font-semibold">
-                <Trophy className="size-4 text-amber-500" />
-                Top 5 sân nổi bật theo doanh thu
-              </CardTitle>
-              <CardDescription>
-                Xếp hạng các sân mang lại doanh thu cao nhất từ đơn Đã xác nhận &amp; Hoàn thành.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 pb-0">
-              <Table data-testid="stats-top-courts-table">
-                <TableHeader className="bg-[#fafdfb] dark:bg-[#08110c]">
-                  <TableRow className="border-green-100 hover:bg-transparent dark:border-green-950">
-                    <TableHead className="w-14 px-4">#</TableHead>
-                    <TableHead className="px-4">Sân</TableHead>
-                    <TableHead className="px-4">Cơ sở</TableHead>
-                    <TableHead className="px-4 text-right">Lượt đặt</TableHead>
-                    <TableHead className="px-4 text-right">Doanh thu</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {stats.topCourts.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="py-8 text-center text-sm text-muted-foreground"
-                      >
-                        Chưa có dữ liệu doanh thu theo sân.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    stats.topCourts.map((court, idx) => (
-                      <TableRow
-                        key={court.courtId}
-                        className="border-green-100/80 hover:bg-green-50/40 dark:border-green-950 dark:hover:bg-green-950/30"
-                      >
-                        <TableCell className="px-4 py-3 font-mono text-xs font-bold">
-                          <span
-                            className={cn(
-                              "inline-flex size-6 items-center justify-center rounded-full",
-                              idx === 0
-                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
-                                : "bg-green-50 text-green-700 dark:bg-green-950/60 dark:text-green-400"
-                            )}
-                          >
-                            {idx + 1}
-                          </span>
-                        </TableCell>
-                        <TableCell className="px-4 py-3 font-medium text-foreground">
-                          {court.courtName}
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-muted-foreground">
-                          {court.facilityName || "—"}
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-right font-mono tabular-nums text-foreground">
-                          {court.bookingCount}
-                        </TableCell>
-                        <TableCell className="px-4 py-3 text-right font-semibold tabular-nums text-green-700 dark:text-green-400">
-                          {formatVnd(court.revenue)}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </>
-      ) : null}
+              })}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
