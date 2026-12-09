@@ -1,37 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
   AlertTriangle,
   CalendarDays,
-  CalendarX2,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Info,
+  FileText,
+  Loader2,
   LogIn,
   MapPin,
-  Package,
-  Phone,
-  Plus,
+  QrCode,
   RefreshCw,
-  User as UserIcon,
   XCircle,
 } from "lucide-react";
 import type { Booking, BookingStatus, PaginatedResponse } from "@/types";
 import { useAuthStore } from "@/store/useAuthStore";
-import { cancelBooking, getApiErrorMessage, getMyBookings } from "@/lib/bookingApi";
+import { getApiErrorMessage, getMyBookings } from "@/lib/bookingApi";
 import { BOOKING_STATUS_META, formatDateVN, formatVnd } from "@/lib/bookingFormat";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
+import { getPaymentMeta, printBookingReceiptPdf } from "@/lib/bookingExport";
+import { cancelBookingServerAction } from "@/app/actions/bookingActions";
+import { VietQrPayDialog } from "@/components/booking/VietQrPayDialog";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -39,70 +38,51 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-type StatusFilter = "ALL" | BookingStatus;
+type StatusTab = "ALL" | BookingStatus;
 
-const PAGE_LIMIT = 10;
-const MAX_CANCEL_REASON_LEN = 300;
+const PAGE_LIMIT = 8;
 
-const STATUS_TABS: Array<{ value: StatusFilter; label: string }> = [
+const STATUS_TABS: ReadonlyArray<{ value: StatusTab; label: string }> = [
   { value: "ALL", label: "Tất cả" },
-  { value: "PENDING", label: BOOKING_STATUS_META.PENDING.label },
-  { value: "CONFIRMED", label: BOOKING_STATUS_META.CONFIRMED.label },
-  { value: "COMPLETED", label: BOOKING_STATUS_META.COMPLETED.label },
-  { value: "CANCELLED", label: BOOKING_STATUS_META.CANCELLED.label },
+  { value: "PENDING", label: "Chờ xác nhận" },
+  { value: "CONFIRMED", label: "Đã xác nhận" },
+  { value: "COMPLETED", label: "Hoàn thành" },
+  { value: "CANCELLED", label: "Đã hủy" },
 ];
 
-type BookingsSnapshot = Array<[readonly unknown[], PaginatedResponse<Booking> | undefined]>;
-
-function getCourtDisplay(booking: Booking): { name: string; slug?: string } {
-  if (typeof booking.courtId === "object" && booking.courtId !== null) {
-    return {
-      name: booking.courtId.name || "Sân cầu lông",
-      slug: booking.courtId.slug || undefined,
-    };
-  }
-  return { name: "Sân cầu lông" };
+function getCourtName(booking: Booking): string {
+  return typeof booking.courtId === "object" && booking.courtId
+    ? booking.courtId.name
+    : "Sân cầu lông";
 }
 
-function getFacilityDisplay(booking: Booking): { name: string; district: string } {
-  if (typeof booking.facilityId === "object" && booking.facilityId !== null) {
-    return {
-      name: booking.facilityId.name || "",
-      district: booking.facilityId.district || "",
-    };
-  }
-  return { name: "", district: "" };
+function getFacilityLabel(booking: Booking): string {
+  if (typeof booking.facilityId !== "object" || !booking.facilityId) return "";
+  return [booking.facilityId.name, booking.facilityId.district].filter(Boolean).join(" · ");
 }
 
-function getExtrasSummary(booking: Booking): string {
-  const parts: string[] = [];
-  if (booking.extras?.racketCount > 0) {
-    parts.push(`${booking.extras.racketCount} vợt`);
-  }
-  if (booking.extras?.shuttlecockTubes > 0) {
-    parts.push(`${booking.extras.shuttlecockTubes} ống cầu`);
-  }
-  return parts.join(" · ");
+function splitDateBadge(ymd: string): { day: string; month: string } {
+  const parts = ymd.split("-");
+  if (parts.length !== 3) return { day: ymd, month: "" };
+  return { day: parts[2], month: `Th${Number(parts[1])}` };
 }
 
 export default function MyBookingsPage() {
   const queryClient = useQueryClient();
-  const user = useAuthStore((state) => state.user);
+  const user = useAuthStore((s) => s.user);
 
-  const [statusTab, setStatusTab] = useState<StatusFilter>("ALL");
+  const [statusTab, setStatusTab] = useState<StatusTab>("ALL");
   const [page, setPage] = useState<number>(1);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
-  const [cancelReasonInput, setCancelReasonInput] = useState<string>("");
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [payTarget, setPayTarget] = useState<Booking | null>(null);
 
-  const bookingsQuery = useQuery({
-    queryKey: ["my-bookings", statusTab, page],
+  const queryKey = ["my-bookings", statusTab, page] as const;
+
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey,
     queryFn: () =>
       getMyBookings({
         status: statusTab === "ALL" ? undefined : statusTab,
@@ -110,503 +90,559 @@ export default function MyBookingsPage() {
         limit: PAGE_LIMIT,
       }),
     enabled: Boolean(user),
+    staleTime: 15_000,
   });
 
-  const cancelMutation = useMutation<
-    Booking,
-    unknown,
-    { bookingId: string; cancelReason?: string },
-    { previousQueries: BookingsSnapshot }
-  >({
-    mutationFn: ({ bookingId, cancelReason }) => cancelBooking(bookingId, cancelReason),
-    onMutate: async ({ bookingId, cancelReason }) => {
+  // Optimistic Cancel backed by Next.js Server Action
+  const cancelMutation = useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason?: string }) => {
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("accessToken") || undefined : undefined;
+      const result = await cancelBookingServerAction({
+        bookingId: id,
+        cancelReason: reason,
+        accessToken: token,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.message || "Không thể hủy đơn đặt sân");
+      }
+      return result.data;
+    },
+    onMutate: async ({ id, reason }) => {
       await queryClient.cancelQueries({ queryKey: ["my-bookings"] });
-      const previousQueries = queryClient.getQueriesData<PaginatedResponse<Booking>>({
+      const previous = queryClient.getQueriesData<PaginatedResponse<Booking>>({
         queryKey: ["my-bookings"],
       });
 
-      for (const [queryKey, oldData] of previousQueries) {
-        if (!oldData) continue;
-        const nextItems = oldData.data.map((item) =>
-          item._id === bookingId
-            ? {
-                ...item,
-                status: "CANCELLED" as const,
-                ...(cancelReason ? { cancelReason } : {}),
-              }
-            : item
-        );
-        queryClient.setQueryData<PaginatedResponse<Booking>>(queryKey, {
-          ...oldData,
-          data: nextItems,
-        });
-      }
+      queryClient.setQueriesData<PaginatedResponse<Booking>>(
+        { queryKey: ["my-bookings"] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            data: old.data.map((b) =>
+              b._id === id
+                ? {
+                    ...b,
+                    status: "CANCELLED" as BookingStatus,
+                    paymentStatus: b.paymentStatus === "PAID" ? "REFUNDED" : b.paymentStatus,
+                    cancelReason: reason?.trim() || b.cancelReason,
+                  }
+                : b
+            ),
+          };
+        }
+      );
 
-      return { previousQueries };
+      return { previous };
     },
-    onError: (err, _variables, context) => {
-      if (context?.previousQueries) {
-        for (const [queryKey, oldData] of context.previousQueries) {
-          queryClient.setQueryData(queryKey, oldData);
+    onError: (err, _vars, context) => {
+      if (context?.previous) {
+        for (const [key, snapshot] of context.previous) {
+          queryClient.setQueryData(key, snapshot);
         }
       }
       toast.error(getApiErrorMessage(err, "Không thể hủy đơn đặt sân"));
     },
     onSuccess: () => {
-      toast.success("Hủy đơn đặt sân thành công");
+      toast.success("Đã hủy đơn đặt sân");
+      setCancelTarget(null);
+      setCancelReason("");
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
+      void queryClient.invalidateQueries({ queryKey: ["court-slots"] });
     },
   });
 
-  const handleTabChange = (nextValue: string) => {
-    setStatusTab(nextValue as StatusFilter);
-    setPage(1);
-  };
+  const bookings = useMemo(() => data?.data ?? [], [data?.data]);
+  const pagination = data?.pagination;
 
-  const handleOpenCancelDialog = (booking: Booking) => {
-    setCancelTarget(booking);
-    setCancelReasonInput("");
-  };
-
-  const handleCloseCancelDialog = (open: boolean) => {
-    if (!open) {
-      setCancelTarget(null);
-      setCancelReasonInput("");
+  // Focal Hero: highlight the nearest upcoming active booking on page 1
+  const { heroBooking, listBookings } = useMemo(() => {
+    if (page !== 1 || statusTab === "COMPLETED" || statusTab === "CANCELLED") {
+      return { heroBooking: null as Booking | null, listBookings: bookings };
     }
-  };
-
-  const handleConfirmCancel = () => {
-    if (!cancelTarget) return;
-    const trimmedReason = cancelReasonInput.trim();
-    const bookingId = cancelTarget._id;
-
-    setCancelTarget(null);
-    setCancelReasonInput("");
-
-    cancelMutation.mutate({
-      bookingId,
-      ...(trimmedReason ? { cancelReason: trimmedReason } : {}),
-    });
-  };
+    const activeIdx = bookings.findIndex(
+      (b) => b.status === "CONFIRMED" || b.status === "PENDING"
+    );
+    if (activeIdx === -1) return { heroBooking: null, listBookings: bookings };
+    return {
+      heroBooking: bookings[activeIdx],
+      listBookings: bookings.filter((_, i) => i !== activeIdx),
+    };
+  }, [bookings, page, statusTab]);
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-14 sm:px-6 lg:px-8">
-        <Card className="border border-green-100 bg-white text-center shadow-sm dark:border-green-950 dark:bg-[#0f1c15]">
-          <CardHeader className="pb-2">
-            <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400">
-              <LogIn className="size-6" />
-            </div>
-            <CardTitle className="text-xl font-semibold">Đăng nhập để xem lịch đặt sân</CardTitle>
-            <CardDescription>
-              Theo dõi trạng thái đơn đặt, xem mã đặt sân và hủy lịch trực tuyến nhanh chóng.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col items-center justify-center gap-2 pt-2 sm:flex-row">
-            <Button
-              asChild
-              className="h-10 bg-green-600 px-6 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
-            >
-              <Link href="/login">
-                <LogIn className="size-4" />
-                Đăng nhập ngay
-              </Link>
-            </Button>
-            <Button
-              asChild
-              variant="outline"
-              className="h-10 border-green-200 hover:bg-green-50 dark:border-green-900 dark:hover:bg-green-950/60"
-            >
-              <Link href="/courts">Xem danh sách sân</Link>
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="mx-auto max-w-md px-4 py-16 text-center">
+        <CalendarDays className="mx-auto size-8 text-emerald-600" />
+        <h1 className="mt-3 text-xl font-bold tracking-tight text-foreground">
+          Đăng nhập để xem lịch đặt sân
+        </h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Theo dõi lịch sắp tới, thanh toán VietQR và xuất phiếu đặt sân PDF.
+        </p>
+        <Button asChild className="mt-5 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700">
+          <Link href="/login">
+            <LogIn className="size-4" />
+            Đăng nhập ngay
+          </Link>
+        </Button>
       </div>
     );
   }
 
-  const bookings = bookingsQuery.data?.data ?? [];
-  const pagination = bookingsQuery.data?.pagination;
-  const totalPages = Math.max(1, pagination?.totalPages ?? 1);
-
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Lịch đặt sân của tôi
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Quản lý các khung giờ đã đặt, theo dõi trạng thái xác nhận và hủy lịch trước giờ chơi.
+            Quản lý lịch chơi, thanh toán VietQR và in phiếu sân. Hỗ trợ hủy miễn phí trước giờ chơi 2 tiếng.
           </p>
         </div>
-        <Button
-          asChild
-          className="h-9 w-fit bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
-        >
-          <Link href="/courts">
-            <Plus className="size-4" />
-            Đặt sân mới
-          </Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="gap-1.5 text-muted-foreground"
+          >
+            <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
+            Làm mới
+          </Button>
+          <Button asChild size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700">
+            <Link href="/courts">Đặt sân mới</Link>
+          </Button>
+        </div>
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="mt-6">
-        <Tabs value={statusTab} onValueChange={handleTabChange}>
-          <div className="overflow-x-auto pb-1">
-            <TabsList className="h-10 w-full min-w-max border border-green-100 bg-green-50/70 p-1 sm:w-auto dark:border-green-950 dark:bg-[#0f1c15]">
-              {STATUS_TABS.map((tab) => (
-                <TabsTrigger
-                  key={tab.value}
-                  value={tab.value}
-                  className="px-3 text-xs font-medium data-active:bg-white data-active:text-green-700 dark:data-active:bg-green-950/80 dark:data-active:text-green-300 sm:text-sm"
-                >
-                  {tab.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
-        </Tabs>
+      {/* Flat Underline Tabs */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-border">
+        {STATUS_TABS.map((tab) => {
+          const active = tab.value === statusTab;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => {
+                setStatusTab(tab.value);
+                setPage(1);
+              }}
+              className={cn(
+                "relative whitespace-nowrap px-3.5 py-2.5 text-sm font-medium transition",
+                active
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {tab.label}
+              {active && (
+                <span className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-600" />
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Content */}
-      <div className="mt-5 space-y-4">
-        {bookingsQuery.isLoading ? (
-          <div className="space-y-4">
-            {Array.from({ length: 3 }).map((_, idx) => (
-              <Card
-                key={idx}
-                className="border border-green-100 bg-white dark:border-green-950 dark:bg-[#0f1c15]"
-              >
-                <CardContent className="space-y-3 py-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <Skeleton className="h-5 w-36" />
-                    <Skeleton className="h-5 w-24 rounded-full" />
-                  </div>
-                  <Skeleton className="h-5 w-60" />
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <Skeleton className="h-4 w-40" />
-                    <Skeleton className="h-4 w-36" />
-                    <Skeleton className="h-4 w-32" />
-                  </div>
-                  <Separator className="bg-green-100 dark:bg-green-950" />
-                  <div className="flex items-center justify-between">
-                    <Skeleton className="h-6 w-28" />
-                    <Skeleton className="h-8 w-24" />
-                  </div>
-                </CardContent>
-              </Card>
+      {/* Body */}
+      {isLoading ? (
+        <div className="space-y-4">
+          <Skeleton className="h-36 w-full rounded-xl" />
+          <div className="space-y-2">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <Skeleton key={idx} className="h-16 w-full rounded-lg" />
             ))}
           </div>
-        ) : bookingsQuery.isError ? (
-          <Alert variant="destructive">
-            <AlertTriangle className="size-4" />
-            <AlertTitle>Không tải được danh sách lịch đặt</AlertTitle>
-            <AlertDescription className="flex flex-col gap-2">
-              <span>
-                {getApiErrorMessage(bookingsQuery.error, "Đã có lỗi xảy ra khi tải dữ liệu")}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void bookingsQuery.refetch()}
-                className="w-fit"
-              >
-                <RefreshCw className="size-3" />
-                Thử lại
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : bookings.length === 0 ? (
-          <Card className="border border-dashed border-green-200 bg-white py-10 text-center dark:border-green-900 dark:bg-[#0f1c15]">
-            <CardContent className="flex flex-col items-center gap-3">
-              <div className="flex size-12 items-center justify-center rounded-full bg-green-50 text-green-600 dark:bg-green-950/60 dark:text-green-400">
-                <CalendarX2 className="size-6" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-base font-semibold text-foreground">
-                  {statusTab === "ALL"
-                    ? "Bạn chưa có đơn đặt sân nào"
-                    : `Không có đơn đặt nào ở trạng thái "${BOOKING_STATUS_META[statusTab].label}"`}
+        </div>
+      ) : isError ? (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" />
+          <AlertTitle>Không tải được danh sách đơn</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-2">
+            <span>{getApiErrorMessage(error)}</span>
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
+              Thử lại
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : bookings.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border py-14 text-center">
+          <CalendarDays className="mx-auto size-8 text-muted-foreground/60" />
+          <p className="mt-3 text-sm font-medium text-foreground">Chưa có đơn đặt sân nào</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Chọn cụm sân và giữ chỗ khung giờ đẹp chỉ trong 30 giây.
+          </p>
+          <Button asChild size="sm" className="mt-4 bg-emerald-600 text-white hover:bg-emerald-700">
+            <Link href="/courts">Khám phá sân trống</Link>
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* FOCAL HERO TICKET: Nearest upcoming active booking */}
+          {heroBooking && (() => {
+            const meta = BOOKING_STATUS_META[heroBooking.status];
+            const payMeta = getPaymentMeta(heroBooking.paymentStatus);
+            const dateBadge = splitDateBadge(heroBooking.date);
+            const canCancel =
+              heroBooking.status === "PENDING" || heroBooking.status === "CONFIRMED";
+            const canPay = heroBooking.paymentStatus !== "PAID" && canCancel;
+
+            return (
+              <section className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Lịch sắp tới nổi bật
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  Chọn ngay một khung giờ trống để ra sân cùng bạn bè.
-                </p>
-              </div>
-              <Button
-                asChild
-                className="mt-1 h-9 bg-green-600 text-white hover:bg-green-700 dark:bg-green-500 dark:text-green-950 dark:hover:bg-green-400"
-              >
-                <Link href="/courts">Khám phá sân cầu lông</Link>
-              </Button>
-            </CardContent>
-          </Card>
-        ) : (
-          <>
-            <div className="space-y-4">
-              {bookings.map((booking) => {
-                const court = getCourtDisplay(booking);
-                const facility = getFacilityDisplay(booking);
-                const extrasSummary = getExtrasSummary(booking);
-                const statusMeta = BOOKING_STATUS_META[booking.status];
-                const canCancel = booking.status === "PENDING" || booking.status === "CONFIRMED";
-
-                return (
-                  <Card
-                    key={booking._id}
-                    data-testid="my-booking-card"
-                    className="border border-green-100 bg-white shadow-xs transition-shadow hover:shadow-sm dark:border-green-950 dark:bg-[#0f1c15]"
-                  >
-                    <CardHeader className="gap-2 border-b border-green-100/80 pb-3 dark:border-green-950">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-md border border-green-200/80 bg-[#fafdfb] px-2 py-0.5 font-mono text-xs font-semibold text-green-700 dark:border-green-900 dark:bg-[#08110c] dark:text-green-400">
-                            {booking.bookingCode}
-                          </span>
-                          <Badge
-                            variant="outline"
-                            data-testid="booking-status-badge"
-                            className={cn("gap-1.5 font-medium", statusMeta.badgeClassName)}
-                          >
-                            <span className={cn("size-1.5 rounded-full", statusMeta.dotClassName)} />
-                            {statusMeta.label}
-                          </Badge>
-                        </div>
-
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
-                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                            <CalendarDays className="size-3.5 text-green-600 dark:text-green-400" />
-                            {formatDateVN(booking.date)}
-                          </span>
-                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                            <Clock className="size-3.5 text-green-600 dark:text-green-400" />
-                            {booking.startTime} – {booking.endTime} ({booking.durationHours} giờ)
-                          </span>
-                        </div>
+                <div
+                  data-testid="my-booking-card"
+                  className="grid overflow-hidden rounded-xl border border-emerald-600/30 bg-card shadow-xs sm:grid-cols-[152px_1fr_auto]"
+                >
+                  {/* Ticket Left Stub: Big Date & Time */}
+                  <div className="flex flex-row items-center justify-between border-b border-dashed border-border bg-emerald-50/60 px-5 py-4 sm:flex-col sm:justify-center sm:border-r sm:border-b-0 dark:bg-emerald-950/30">
+                    <div className="text-left sm:text-center">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                        {dateBadge.month}
+                      </span>
+                      <div className="text-3xl font-bold leading-none tabular-nums text-foreground">
+                        {dateBadge.day}
                       </div>
-                    </CardHeader>
-
-                    <CardContent className="space-y-3 pt-1">
-                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                        <div className="min-w-0 space-y-1.5">
-                          <h2 className="text-base font-semibold text-foreground">
-                            {court.slug ? (
-                              <Link
-                                href={`/courts/${court.slug}`}
-                                className="hover:text-green-700 hover:underline dark:hover:text-green-400"
-                              >
-                                {court.name}
-                              </Link>
-                            ) : (
-                              court.name
-                            )}
-                          </h2>
-
-                          {(facility.name || facility.district) && (
-                            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <MapPin className="size-3.5 shrink-0 text-green-600 dark:text-green-400" />
-                              <span>
-                                {[facility.name, facility.district].filter(Boolean).join(" · ")}
-                              </span>
-                            </p>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <UserIcon className="size-3.5" />
-                              {booking.customerName}
-                            </span>
-                            <span className="inline-flex items-center gap-1 font-mono">
-                              <Phone className="size-3.5" />
-                              {booking.customerPhone}
-                            </span>
-                            {extrasSummary && (
-                              <span className="inline-flex items-center gap-1 text-foreground">
-                                <Package className="size-3.5 text-green-600 dark:text-green-400" />
-                                {extrasSummary}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Price breakdown */}
-                        <div className="shrink-0 rounded-xl border border-green-100 bg-[#fafdfb] px-3.5 py-2.5 text-xs sm:min-w-52 dark:border-green-950 dark:bg-[#08110c]">
-                          <div className="flex items-center justify-between gap-4 text-muted-foreground">
-                            <span>Tiền sân</span>
-                            <span className="tabular-nums text-foreground">
-                              {formatVnd(booking.courtPrice)}
-                            </span>
-                          </div>
-                          {booking.discountAmount > 0 && (
-                            <div className="mt-1 flex items-center justify-between gap-4 text-green-700 dark:text-green-400">
-                              <span>Giảm giá ≥ 2h</span>
-                              <span className="tabular-nums">
-                                -{formatVnd(booking.discountAmount)}
-                              </span>
-                            </div>
-                          )}
-                          {booking.extras?.extrasTotal > 0 && (
-                            <div className="mt-1 flex items-center justify-between gap-4 text-muted-foreground">
-                              <span>Phụ kiện</span>
-                              <span className="tabular-nums text-foreground">
-                                {formatVnd(booking.extras.extrasTotal)}
-                              </span>
-                            </div>
-                          )}
-                          <Separator className="my-1.5 bg-green-100 dark:bg-green-950" />
-                          <div className="flex items-center justify-between gap-4 text-sm font-semibold">
-                            <span className="text-foreground">Tổng cộng</span>
-                            <span className="tabular-nums text-green-700 dark:text-green-400">
-                              {formatVnd(booking.totalPrice)}
-                            </span>
-                          </div>
-                        </div>
+                    </div>
+                    <div className="text-right sm:mt-2 sm:text-center">
+                      <div className="text-sm font-bold tabular-nums text-foreground">
+                        {heroBooking.startTime} – {heroBooking.endTime}
                       </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        {heroBooking.durationHours} giờ chơi
+                      </span>
+                    </div>
+                  </div>
 
-                      {booking.note?.trim() && (
-                        <p className="rounded-lg border border-green-100/80 bg-[#fafdfb] px-3 py-2 text-xs text-muted-foreground dark:border-green-950 dark:bg-[#08110c]">
-                          <span className="font-medium text-foreground">Ghi chú: </span>
-                          {booking.note}
+                  {/* Ticket Center Info */}
+                  <div className="flex flex-col justify-between gap-3 p-5">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                        <span className="font-mono font-semibold text-foreground">
+                          {heroBooking.bookingCode}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                          <span className={cn("size-1.5 rounded-full", meta.dotClassName)} />
+                          {meta.label}
+                        </span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1.5 font-medium",
+                            payMeta.textClass
+                          )}
+                        >
+                          <span className={cn("size-1.5 rounded-full", payMeta.dotClass)} />
+                          {payMeta.label}
+                        </span>
+                      </div>
+                      <h2 className="mt-1.5 text-lg font-bold tracking-tight text-foreground">
+                        {getCourtName(heroBooking)}
+                      </h2>
+                      {getFacilityLabel(heroBooking) && (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                          <MapPin className="size-3.5 shrink-0" />
+                          {getFacilityLabel(heroBooking)}
                         </p>
                       )}
+                    </div>
 
-                      {booking.cancelReason?.trim() && (
-                        <p className="rounded-lg border border-red-200/80 bg-red-50/70 px-3 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-                          <span className="font-medium">Lý do hủy: </span>
-                          {booking.cancelReason}
-                        </p>
+                    {(heroBooking.extras.racketCount > 0 ||
+                      heroBooking.extras.shuttlecockTubes > 0) && (
+                      <p className="text-xs text-muted-foreground">
+                        Phụ kiện:{" "}
+                        {[
+                          heroBooking.extras.racketCount > 0
+                            ? `${heroBooking.extras.racketCount} vợt`
+                            : null,
+                          heroBooking.extras.shuttlecockTubes > 0
+                            ? `${heroBooking.extras.shuttlecockTubes} ống cầu`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Ticket Right Actions */}
+                  <div className="flex flex-row items-center justify-between gap-3 border-t border-border/70 px-5 py-4 sm:flex-col sm:items-end sm:justify-between sm:border-t-0 sm:border-l">
+                    <div className="sm:text-right">
+                      <span className="text-[11px] text-muted-foreground">Tổng tiền</span>
+                      <div className="text-xl font-bold tabular-nums text-foreground">
+                        {formatVnd(heroBooking.totalPrice)}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canPay && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-8 gap-1 bg-emerald-600 text-xs text-white hover:bg-emerald-700"
+                          onClick={() => setPayTarget(heroBooking)}
+                        >
+                          <QrCode className="size-3.5" />
+                          Thanh toán
+                        </Button>
                       )}
-
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1 text-xs"
+                        onClick={() => printBookingReceiptPdf(heroBooking)}
+                      >
+                        <FileText className="size-3.5" />
+                        PDF
+                      </Button>
                       {canCancel && (
-                        <>
-                          <Separator className="bg-green-100/80 dark:bg-green-950" />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <Info className="size-3.5 text-green-600 dark:text-green-400" />
-                              Hỗ trợ hủy miễn phí trước giờ chơi tối thiểu 2 tiếng
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 gap-1 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => {
+                            setCancelTarget(heroBooking);
+                            setCancelReason("");
+                          }}
+                          data-testid="cancel-booking-btn"
+                        >
+                          <XCircle className="size-3.5" />
+                          Hủy
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
+          {/* Compact Flat List for Remaining / Historical Bookings */}
+          {listBookings.length > 0 && (
+            <section className="space-y-2">
+              {heroBooking && (
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Các đơn khác
+                </p>
+              )}
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {listBookings.map((booking) => {
+                  const meta = BOOKING_STATUS_META[booking.status];
+                  const payMeta = getPaymentMeta(booking.paymentStatus);
+                  const canCancel = booking.status === "PENDING" || booking.status === "CONFIRMED";
+                  const canPay = booking.paymentStatus !== "PAID" && canCancel;
+
+                  return (
+                    <div
+                      key={booking._id}
+                      data-testid="my-booking-card"
+                      className="flex flex-col justify-between gap-3 px-4 py-3.5 transition hover:bg-muted/30 sm:flex-row sm:items-center"
+                    >
+                      <div className="flex items-start gap-4">
+                        <div className="w-24 shrink-0">
+                          <div className="text-xs font-semibold tabular-nums text-foreground">
+                            {formatDateVN(booking.date)}
+                          </div>
+                          <div className="text-xs tabular-nums text-muted-foreground">
+                            {booking.startTime}–{booking.endTime}
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">
+                              {getCourtName(booking)}
                             </span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {booking.bookingCode}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <span className={cn("size-1.5 rounded-full", meta.dotClassName)} />
+                              {meta.label}
+                            </span>
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1.5",
+                                payMeta.textClass
+                              )}
+                            >
+                              <span className={cn("size-1.5 rounded-full", payMeta.dotClass)} />
+                              {payMeta.label}
+                            </span>
+                            {booking.cancelReason && (
+                              <span className="truncate text-destructive/80">
+                                Lý do: {booking.cancelReason}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 sm:justify-end">
+                        <span className="text-sm font-semibold tabular-nums text-foreground">
+                          {formatVnd(booking.totalPrice)}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {canPay && (
                             <Button
                               type="button"
-                              variant="destructive"
                               size="sm"
-                              data-testid="cancel-booking-btn"
-                              disabled={
-                                cancelMutation.isPending &&
-                                cancelMutation.variables?.bookingId === booking._id
-                              }
-                              onClick={() => handleOpenCancelDialog(booking)}
+                              variant="outline"
+                              className="h-7 gap-1 px-2 text-xs text-emerald-700 dark:text-emerald-400"
+                              onClick={() => setPayTarget(booking)}
                             >
-                              <XCircle className="size-3.5" />
-                              Hủy lịch
+                              <QrCode className="size-3" />
+                              QR
                             </Button>
-                          </div>
-                        </>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-
-            {/* Pagination */}
-            {pagination && pagination.total > 0 && (
-              <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-green-100 bg-white px-4 py-3 text-xs text-muted-foreground sm:flex-row dark:border-green-950 dark:bg-[#0f1c15]">
-                <span className="tabular-nums">
-                  Trang <strong className="text-foreground">{pagination.page}</strong> /{" "}
-                  <strong className="text-foreground">{totalPages}</strong> · Tổng{" "}
-                  <strong className="text-foreground">{pagination.total}</strong> đơn
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="border-green-200 dark:border-green-900"
-                  >
-                    <ChevronLeft className="size-4" />
-                    Trang trước
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="border-green-200 dark:border-green-900"
-                  >
-                    Trang sau
-                    <ChevronRight className="size-4" />
-                  </Button>
-                </div>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-muted-foreground"
+                            onClick={() => printBookingReceiptPdf(booking)}
+                            title="In phiếu PDF"
+                          >
+                            <FileText className="size-3.5" />
+                          </Button>
+                          {canCancel && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => {
+                                setCancelTarget(booking);
+                                setCancelReason("");
+                              }}
+                              data-testid="cancel-booking-btn"
+                            >
+                              Hủy
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            )}
-          </>
-        )}
-      </div>
+            </section>
+          )}
 
-      {/* Destructive Cancel Confirmation AlertDialog */}
-      <AlertDialog open={Boolean(cancelTarget)} onOpenChange={handleCloseCancelDialog}>
-        <AlertDialogContent className="border border-green-100 bg-white sm:max-w-md dark:border-green-950 dark:bg-[#0f1c15]">
+          {/* Pagination */}
+          {pagination && pagination.totalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Trang {pagination.page} / {pagination.totalPages} ({pagination.total} đơn)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-8 gap-1 text-xs"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  Trước
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= pagination.totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="h-8 gap-1 text-xs"
+                >
+                  Sau
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Destructive Cancel Dialog */}
+      <AlertDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open && !cancelMutation.isPending) setCancelTarget(null);
+        }}
+      >
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Xác nhận hủy đơn đặt sân?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-muted-foreground">
-                {cancelTarget && (
-                  <p>
-                    Bạn sắp hủy đơn{" "}
-                    <span className="font-mono font-semibold text-foreground">
-                      {cancelTarget.bookingCode}
-                    </span>{" "}
-                    ({getCourtDisplay(cancelTarget).name} · {formatDateVN(cancelTarget.date)}{" "}
-                    {cancelTarget.startTime}–{cancelTarget.endTime}).
-                  </p>
-                )}
-                <p className="rounded-md border border-amber-200/80 bg-amber-50/80 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
-                  Chỉ được hủy lịch trước giờ chơi tối thiểu 2 tiếng.
-                </p>
-              </div>
+            <AlertDialogDescription>
+              Đơn{" "}
+              <span className="font-mono font-semibold text-foreground">
+                {cancelTarget?.bookingCode}
+              </span>{" "}
+              ({cancelTarget ? `${formatDateVN(cancelTarget.date)} ${cancelTarget.startTime}–${cancelTarget.endTime}` : ""})
+              sẽ bị hủy và giải phóng khung giờ. Nếu đã thanh toán, trạng thái sẽ tự chuyển sang Hoàn tiền.
             </AlertDialogDescription>
           </AlertDialogHeader>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="cancel-reason-input" className="text-xs font-medium">
-              Lý do hủy (tùy chọn)
+          <div className="space-y-1.5 py-1">
+            <Label htmlFor="cancel-reason" className="text-xs">
+              Lý do hủy (tuỳ chọn)
             </Label>
             <Textarea
-              id="cancel-reason-input"
+              id="cancel-reason"
+              rows={2}
+              maxLength={300}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="VD: Thay đổi kế hoạch..."
               data-testid="cancel-reason-input"
-              rows={3}
-              maxLength={MAX_CANCEL_REASON_LEN}
-              value={cancelReasonInput}
-              onChange={(e) => setCancelReasonInput(e.target.value)}
-              placeholder="VD: Bận việc đột xuất, đổi lịch chơi sang hôm khác..."
-              className="resize-none border-green-200 bg-white dark:border-green-900 dark:bg-[#08110c]"
             />
-            <p className="text-right text-[11px] tabular-nums text-muted-foreground">
-              {cancelReasonInput.length}/{MAX_CANCEL_REASON_LEN}
-            </p>
           </div>
 
           <AlertDialogFooter>
-            <AlertDialogCancel>Giữ lại đơn</AlertDialogCancel>
-            <AlertDialogAction
+            <AlertDialogCancel disabled={cancelMutation.isPending}>Giữ lại</AlertDialogCancel>
+            <Button
+              type="button"
               variant="destructive"
-              data-testid="confirm-cancel-btn"
               disabled={cancelMutation.isPending}
-              onClick={handleConfirmCancel}
+              data-testid="confirm-cancel-btn"
+              onClick={() => {
+                if (!cancelTarget) return;
+                cancelMutation.mutate({
+                  id: cancelTarget._id,
+                  reason: cancelReason.trim() || undefined,
+                });
+              }}
             >
+              {cancelMutation.isPending && <Loader2 className="mr-1.5 size-4 animate-spin" />}
               Xác nhận hủy
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* VietQR Mock Payment Dialog */}
+      <VietQrPayDialog
+        booking={payTarget}
+        open={Boolean(payTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPayTarget(null);
+        }}
+        onPaid={() => {
+          void queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
+        }}
+      />
     </div>
   );
 }
