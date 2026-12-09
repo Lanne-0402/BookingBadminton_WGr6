@@ -47,5 +47,30 @@ describe("slotStreamService (SSE realtime slot updates)", () => {
     req.emit("close");
     svc.emitSlotChange({ courtId: "court-A", date: "2026-12-20", type: "booking.created" });
     expect(chunks).toHaveLength(2);
+    expect(svc.getActiveConnectionCount()).toBe(0);
+  });
+
+  it("caps concurrent SSE connections with 503 and releases slots when closed", () => {
+    const svc = createSlotStreamService({ maxConnections: 1 });
+    const req1 = new EventEmitter();
+    const res1 = new EventEmitter();
+    /** @type {any} */ (res1).setHeader = () => {};
+    /** @type {any} */ (res1).write = () => {};
+
+    svc.openCourtSlotStream(req1, res1, { courtId: "court-A" });
+    expect(svc.getActiveConnectionCount()).toBe(1);
+
+    let rejectedStatus = 0;
+    const req2 = new EventEmitter();
+    const res2 = new EventEmitter();
+    /** @type {any} */ (res2).status = (code) => {
+      rejectedStatus = code;
+      return { json: () => {} };
+    };
+    svc.openCourtSlotStream(req2, res2, { courtId: "court-A" });
+    expect(rejectedStatus).toBe(503);
+
+    req1.emit("close");
+    expect(svc.getActiveConnectionCount()).toBe(0);
   });
 });

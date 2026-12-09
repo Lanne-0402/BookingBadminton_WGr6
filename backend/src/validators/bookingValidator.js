@@ -175,6 +175,16 @@ const validateAdminUpdateStatusBody = [
   handleValidation,
 ];
 
+const validateSlotStreamQuery = [
+  param("courtId").isMongoId().withMessage("courtId không hợp lệ"),
+  query("date")
+    .optional({ values: "falsy" })
+    .isString()
+    .custom((val) => isValidCalendarDate(val))
+    .withMessage("Ngày phải đúng định dạng YYYY-MM-DD hợp lệ"),
+  handleValidation,
+];
+
 const validatePayBookingBody = [
   param("id").isMongoId().withMessage("ID đơn đặt không hợp lệ"),
   body("paymentMethod")
@@ -186,6 +196,7 @@ const validatePayBookingBody = [
 
 module.exports = {
   validateSlotsQuery,
+  validateSlotStreamQuery,
   validateQuoteBody,
   validateHoldBody,
   validateHoldIdParam,

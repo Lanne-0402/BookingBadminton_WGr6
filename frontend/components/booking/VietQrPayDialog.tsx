@@ -50,8 +50,12 @@ export function VietQrPayDialog({
   const handleConfirmPaid = async () => {
     setSubmitting(true);
     try {
+      const hasAuthCookie =
+        typeof document !== "undefined" && document.cookie.includes("sb_access_token=");
       const token =
-        typeof window !== "undefined" ? localStorage.getItem("accessToken") || undefined : undefined;
+        !hasAuthCookie && typeof window !== "undefined"
+          ? localStorage.getItem("accessToken") || undefined
+          : undefined;
       const result = await payBookingMockServerAction({
         bookingId: booking._id,
         paymentMethod: "VIETQR",

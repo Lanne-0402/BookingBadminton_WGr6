@@ -75,7 +75,34 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
     expect(cancelled.status).toBe(200);
     expect(cancelled.body.data.paymentStatus).toBe("REFUNDED");
 
-    // Flow 2: CONFIRMED (pay after playing) -> QR payment auto-completes booking to COMPLETED
+    // Flow 2: CONFIRMED -> USER paying marks PAID without self-completing; ADMIN counter checkout marks COMPLETED + PAID
+    const userConfirmedBooking = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({
+        courtId: court._id.toString(),
+        date,
+        startTime: "08:00",
+        endTime: "09:00",
+        customerName: "Lê C",
+        customerPhone: "0977666555",
+      });
+    expect(userConfirmedBooking.status).toBe(201);
+    const userConfId = userConfirmedBooking.body.data._id;
+
+    await request(app)
+      .patch(`/api/admin/bookings/${userConfId}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ status: "CONFIRMED" });
+
+    const paidByUser = await request(app)
+      .post(`/api/bookings/${userConfId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ paymentMethod: "VIETQR" });
+    expect(paidByUser.status).toBe(200);
+    expect(paidByUser.body.data.status).toBe("CONFIRMED");
+    expect(paidByUser.body.data.paymentStatus).toBe("PAID");
+
     const postPlay = await request(app)
       .post("/api/bookings")
       .set("Authorization", `Bearer ${userToken}`)
@@ -96,12 +123,12 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
       .send({ status: "CONFIRMED" });
     expect(confirmed.status).toBe(200);
 
-    const paidAfterPlay = await request(app)
+    const paidByAdmin = await request(app)
       .post(`/api/bookings/${postPlayId}/pay`)
-      .set("Authorization", `Bearer ${userToken}`)
+      .set("Authorization", `Bearer ${adminToken}`)
       .send({ paymentMethod: "VIETQR" });
-    expect(paidAfterPlay.status).toBe(200);
-    expect(paidAfterPlay.body.data.status).toBe("COMPLETED");
-    expect(paidAfterPlay.body.data.paymentStatus).toBe("PAID");
+    expect(paidByAdmin.status).toBe(200);
+    expect(paidByAdmin.body.data.status).toBe("COMPLETED");
+    expect(paidByAdmin.body.data.paymentStatus).toBe("PAID");
   });
 });

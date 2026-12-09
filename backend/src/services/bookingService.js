@@ -24,6 +24,8 @@ const { logEvent } = require("../utils/logger");
 const { slotHoldService } = require("./slotHoldService");
 const { slotStreamService } = require("./slotStreamService");
 
+const MAX_PENDING_BOOKINGS_PER_USER = 5;
+
 /**
  * Persist a Booking (plus its pre-save Counter increment) inside a MongoDB transaction
  * when running on a Replica Set (e.g. Atlas), falling back gracefully on standalone instances.
@@ -247,6 +249,17 @@ const createBookingService = (options = {}) => {
         throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
       }
 
+      const activePendingCount = await Booking.countDocuments({
+        userId,
+        status: "PENDING",
+      });
+      if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
+        throw httpError(
+          409,
+          `Bạn đang có ${MAX_PENDING_BOOKINGS_PER_USER} đơn chờ xác nhận chưa xử lý, vui lòng thanh toán hoặc hủy bớt trước khi đặt thêm`
+        );
+      }
+
       const conflict = await Booking.findOne({
         courtId: court._id,
         date,
@@ -335,6 +348,17 @@ const createBookingService = (options = {}) => {
       }
       if (!isWithinAdvanceWindow(date, nowMs)) {
         throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
+      }
+
+      const activePendingCount = await Booking.countDocuments({
+        userId,
+        status: "PENDING",
+      });
+      if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
+        throw httpError(
+          409,
+          `Bạn đang có ${MAX_PENDING_BOOKINGS_PER_USER} đơn chờ xác nhận chưa xử lý, vui lòng thanh toán hoặc hủy bớt trước khi đặt thêm`
+        );
       }
 
       await holds.assertCanBookSlots({
@@ -680,10 +704,11 @@ const createBookingService = (options = {}) => {
       throw httpError(409, "Đơn đặt sân đã được thanh toán trước đó");
     }
 
+    // Only ADMIN can finalize CONFIRMED -> COMPLETED at counter checkout; USER paying a CONFIRMED booking only marks PAID.
     const nextStatus =
       existing.status === "PENDING"
         ? "CONFIRMED"
-        : existing.status === "CONFIRMED"
+        : existing.status === "CONFIRMED" && role === "ADMIN"
           ? "COMPLETED"
           : existing.status;
     const updated = await Booking.findOneAndUpdate(
