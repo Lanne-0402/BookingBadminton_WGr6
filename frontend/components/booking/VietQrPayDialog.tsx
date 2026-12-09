@@ -63,7 +63,11 @@ export function VietQrPayDialog({
         return;
       }
 
-      toast.success("Thanh toán thành công, đơn đã được xác nhận");
+      toast.success(
+        result.data.status === "COMPLETED"
+          ? "Thanh toán thành công, đơn đã hoàn thành"
+          : "Thanh toán thành công, đơn đã được xác nhận"
+      );
       onPaid(result.data);
       onOpenChange(false);
     } finally {

@@ -144,44 +144,177 @@ export function printBookingReceiptPdf(booking: Booking) {
   <meta charset="utf-8" />
   <title>Phiếu đặt sân ${escapeHtml(booking.bookingCode)}</title>
   <style>
-    @page { size: A5 portrait; margin: 14mm; }
-    body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 0; padding: 24px; }
-    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #15803d; padding-bottom: 12px; }
-    .brand { font-size: 18px; font-weight: 800; color: #15803d; letter-spacing: -0.02em; }
-    .code { font-family: Consolas, monospace; font-size: 14px; font-weight: 700; background: #f0fdf4; color: #166534; padding: 4px 10px; border-radius: 6px; border: 1px solid #bbf7d0; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 16px 0; font-size: 13px; }
-    .label { color: #64748b; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 2px; }
-    .val { font-weight: 600; color: #0f172a; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
-    td { padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
+    @page { size: A4 portrait; margin: 16mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: #ffffff;
+      font-family: "Segoe UI", Arial, sans-serif;
+      color: #0f172a;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 178mm;
+      margin: 0 auto;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 18px 24px;
+      background: #052e16;
+      color: #ffffff;
+    }
+    .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+    .sub { font-size: 12px; color: #bbf7d0; margin-top: 3px; }
+    .code-box { text-align: right; }
+    .code-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #86efac; }
+    .code {
+      margin-top: 2px;
+      font-family: Consolas, monospace;
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .body { padding: 22px 24px; }
+    .highlight {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+    .label { color: #64748b; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 3px; }
+    .val { font-size: 13.5px; font-weight: 600; color: #0f172a; }
+    .val-lg { font-size: 15px; font-weight: 700; color: #14532d; font-variant-numeric: tabular-nums; }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px dashed #cbd5e1;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13.5px; }
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      padding: 8px 0;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    td { padding: 10px 0; border-bottom: 1px solid #e2e8f0; }
     .right { text-align: right; font-variant-numeric: tabular-nums; }
-    .total td { border-top: 2px solid #0f172a; border-bottom: none; font-size: 16px; font-weight: 800; padding-top: 10px; color: #15803d; }
-    .foot { margin-top: 20px; font-size: 11px; color: #64748b; text-align: center; }
+    .discount td { color: #15803d; }
+    .total td {
+      border-top: 2px solid #0f172a;
+      border-bottom: none;
+      font-size: 17px;
+      font-weight: 800;
+      padding-top: 12px;
+      color: #15803d;
+    }
+    .sign-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 12px;
+      color: #475569;
+    }
+    .sign-box { text-align: center; }
+    .sign-space { height: 48px; }
+    .foot {
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      padding: 10px 24px;
+      font-size: 11px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
   </style>
 </head>
 <body>
-  <div class="head">
-    <div>
-      <div class="brand">BooBad — Phiếu đặt sân</div>
-      <div style="font-size:12px;color:#475569;margin-top:2px;">${escapeHtml(facilityName)}${facilityAddr ? " · " + escapeHtml(facilityAddr) : ""}</div>
+  <div class="sheet">
+    <div class="head">
+      <div>
+        <div class="brand">BooBad — Phiếu xác nhận &amp; Hóa đơn đặt sân</div>
+        <div class="sub">${escapeHtml(facilityName)}${facilityAddr ? " · " + escapeHtml(facilityAddr) : ""}</div>
+      </div>
+      <div class="code-box">
+        <div class="code-label">Mã đơn</div>
+        <div class="code">${escapeHtml(booking.bookingCode)}</div>
+      </div>
     </div>
-    <div class="code">${escapeHtml(booking.bookingCode)}</div>
+
+    <div class="body">
+      <div class="highlight">
+        <div>
+          <div class="label">Ngày chơi</div>
+          <div class="val-lg">${escapeHtml(formatDateVN(booking.date))}</div>
+        </div>
+        <div>
+          <div class="label">Khung giờ</div>
+          <div class="val-lg">${escapeHtml(booking.startTime)} – ${escapeHtml(booking.endTime)} (${booking.durationHours}h)</div>
+        </div>
+        <div>
+          <div class="label">Sân thi đấu</div>
+          <div class="val-lg">${escapeHtml(courtName)}</div>
+        </div>
+      </div>
+
+      <div class="info-grid">
+        <div><div class="label">Khách hàng</div><div class="val">${escapeHtml(booking.customerName)}</div></div>
+        <div><div class="label">Số điện thoại</div><div class="val">${escapeHtml(booking.customerPhone)}</div></div>
+        <div><div class="label">Trạng thái đơn</div><div class="val">${escapeHtml(statusLabel)}</div></div>
+        <div><div class="label">Thanh toán</div><div class="val">${escapeHtml(paymentLabel)}${booking.paymentRef ? " · " + escapeHtml(booking.paymentRef) : ""}</div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>Hạng mục</th><th class="right">Thành tiền</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Tiền thuê sân (${booking.durationHours} giờ)</td><td class="right">${escapeHtml(formatVnd(booking.courtPrice))}</td></tr>
+          ${booking.discountAmount > 0 ? `<tr class="discount"><td>Giảm giá đặt từ 2 giờ (-10%)</td><td class="right">-${escapeHtml(formatVnd(booking.discountAmount))}</td></tr>` : ""}
+          ${(booking.extras?.extrasTotal ?? 0) > 0 ? `<tr><td>Phụ kiện (${booking.extras.racketCount} vợt, ${booking.extras.shuttlecockTubes} ống cầu)</td><td class="right">${escapeHtml(formatVnd(booking.extras.extrasTotal))}</td></tr>` : ""}
+          <tr class="total"><td>Tổng thanh toán</td><td class="right">${escapeHtml(formatVnd(booking.totalPrice))}</td></tr>
+        </tbody>
+      </table>
+
+      <div class="sign-row">
+        <div class="sign-box">
+          <strong>Khách hàng</strong>
+          <div class="sign-space"></div>
+          <div>${escapeHtml(booking.customerName)}</div>
+        </div>
+        <div class="sign-box">
+          <strong>Xác nhận quầy sân</strong>
+          <div class="sign-space"></div>
+          <div>BooBad Arena</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span>Vui lòng xuất trình mã đơn ${escapeHtml(booking.bookingCode)} khi đến sân.</span>
+      <span>Hệ thống đặt sân BooBad</span>
+    </div>
   </div>
-  <div class="grid">
-    <div><div class="label">Khách hàng</div><div class="val">${escapeHtml(booking.customerName)}</div></div>
-    <div><div class="label">Số điện thoại</div><div class="val">${escapeHtml(booking.customerPhone)}</div></div>
-    <div><div class="label">Sân</div><div class="val">${escapeHtml(courtName)}</div></div>
-    <div><div class="label">Ngày &amp; Giờ chơi</div><div class="val">${escapeHtml(formatDateVN(booking.date))} · ${escapeHtml(booking.startTime)}–${escapeHtml(booking.endTime)} (${booking.durationHours}h)</div></div>
-    <div><div class="label">Trạng thái đơn</div><div class="val">${escapeHtml(statusLabel)}</div></div>
-    <div><div class="label">Thanh toán</div><div class="val">${escapeHtml(paymentLabel)}${booking.paymentRef ? " (" + escapeHtml(booking.paymentRef) + ")" : ""}</div></div>
-  </div>
-  <table>
-    <tr><td>Tiền sân (${booking.durationHours} giờ)</td><td class="right">${escapeHtml(formatVnd(booking.courtPrice))}</td></tr>
-    ${booking.discountAmount > 0 ? `<tr><td>Giảm giá đặt từ 2 giờ (-10%)</td><td class="right">-${escapeHtml(formatVnd(booking.discountAmount))}</td></tr>` : ""}
-    ${(booking.extras?.extrasTotal ?? 0) > 0 ? `<tr><td>Phụ kiện (${booking.extras.racketCount} vợt, ${booking.extras.shuttlecockTubes} ống cầu)</td><td class="right">${escapeHtml(formatVnd(booking.extras.extrasTotal))}</td></tr>` : ""}
-    <tr class="total"><td>Tổng thanh toán</td><td class="right">${escapeHtml(formatVnd(booking.totalPrice))}</td></tr>
-  </table>
-  <div class="foot">Xuất từ hệ thống đặt sân BooBad · Vui lòng xuất trình mã đơn khi đến sân.</div>
   <script>window.onload = () => { window.print(); };</script>
 </body>
 </html>`);

@@ -13,6 +13,7 @@ import {
   Download,
   FileText,
   Loader2,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
@@ -36,6 +37,7 @@ import {
   printBookingReceiptPdf,
 } from "@/lib/bookingExport";
 import { updateAdminBookingStatusServerAction } from "@/app/actions/bookingActions";
+import { VietQrPayDialog } from "@/components/booking/VietQrPayDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -99,6 +101,7 @@ export default function AdminBookingsPage() {
   const [page, setPage] = useState<number>(1);
 
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
+  const [payTarget, setPayTarget] = useState<Booking | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [cancelReason, setCancelReason] = useState<string>("");
   const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
@@ -653,6 +656,20 @@ export default function AdminBookingsPage() {
                   )}
 
                   <div className="space-y-2 pt-2">
+                    {detailBooking.status !== "CANCELLED" &&
+                      detailBooking.paymentStatus !== "PAID" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
+                          onClick={() => setPayTarget(detailBooking)}
+                        >
+                          <QrCode className="size-3.5" />
+                          {detailBooking.status === "CONFIRMED"
+                            ? "Quét VietQR thanh toán & Hoàn thành"
+                            : "Quét VietQR thanh toán & Xác nhận"}
+                        </Button>
+                      )}
                     <Button
                       type="button"
                       variant="outline"
@@ -769,6 +786,22 @@ export default function AdminBookingsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {/* Admin VietQR Counter Payment Dialog */}
+      <VietQrPayDialog
+        booking={payTarget}
+        open={Boolean(payTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPayTarget(null);
+        }}
+        onPaid={(updated) => {
+          if (detailBooking && detailBooking._id === updated._id) {
+            setDetailBooking(updated);
+          }
+          void queryClient.invalidateQueries({ queryKey: ["admin-bookings"] });
+          void queryClient.invalidateQueries({ queryKey: ["admin-bookings-pending-count"] });
+          void queryClient.invalidateQueries({ queryKey: ["stats-overview"] });
+        }}
+      />
     </div>
   );
 }
