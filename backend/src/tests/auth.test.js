@@ -174,7 +174,7 @@ describe("TV1 Backend — Core Config, Middlewares & JWT Auth API", () => {
     assert.equal(meRes.status, 200);
     assert.equal(meRes.body.data.email, testEmail);
 
-    // 8. authorize("ADMIN"): USER bị chặn 403; ADMIN vượt qua middleware (tới placeholder 501)
+    // 8. authorize("ADMIN"): USER bị chặn 403; ADMIN vượt qua middleware và nhận 200 từ stats/overview
     const userOnAdmin = await request("/api/stats/overview", {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
@@ -188,7 +188,7 @@ describe("TV1 Backend — Core Config, Middlewares & JWT Auth API", () => {
     const adminAllowed = await request("/api/stats/overview", {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    assert.equal(adminAllowed.status, 501);
+    assert.equal(adminAllowed.status, 200);
 
     // 9. PUT /api/auth/me (cố truyền role: ADMIN phải bị bỏ qua) -> 200
     const updateRes = await request("/api/auth/me", {

@@ -105,7 +105,7 @@ router.post("/login", authLimiter, loginValidation, authController.login);
  *       401:
  *         description: Refresh token không hợp lệ, đã hết hạn hoặc bị thu hồi
  */
-router.post("/refresh", refreshValidation, authController.refresh);
+router.post("/refresh", authLimiter, refreshValidation, authController.refresh);
 
 /**
  * @swagger
