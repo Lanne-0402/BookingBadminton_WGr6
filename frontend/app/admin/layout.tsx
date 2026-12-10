@@ -1,32 +1,88 @@
-import Link from "next/link";
-import type { ReactNode } from "react";
+"use client";
 
-// TODO (TV1): Bổ sung kiểm tra quyền ADMIN (redirect nếu chưa login hoặc không phải ADMIN)
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
+import toast from "react-hot-toast";
+import { BarChart3, Building2, CalendarClock, LayoutGrid, ShieldAlert } from "lucide-react";
+import { useAuthStore } from "@/store/useAuthStore";
+
+const adminNavItems = [
+  { href: "/admin/stats", label: "Thống kê doanh thu", icon: BarChart3 },
+  { href: "/admin/bookings", label: "Quản lý đơn đặt", icon: CalendarClock },
+  { href: "/admin/facilities", label: "Quản lý cơ sở (TV2)", icon: Building2 },
+  { href: "/admin/courts", label: "Quản lý sân (TV2)", icon: LayoutGrid },
+];
+
+/**
+ * Lớp bảo vệ thứ 2 phía Client cho khu vực /admin/* (sau proxy.ts ở Server).
+ */
 export default function AdminLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { user, hasHydrated } = useAuthStore();
+
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (!user) {
+      router.replace(`/login?from=${encodeURIComponent(pathname)}`);
+      return;
+    }
+    if (user.role !== "ADMIN") {
+      toast.error("Bạn không có quyền truy cập khu vực quản trị");
+      router.replace("/");
+    }
+  }, [hasHydrated, user, pathname, router]);
+
+  if (!hasHydrated) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-16 text-center text-sm text-slate-500 dark:text-slate-400">
+        Đang kiểm tra quyền truy cập...
+      </div>
+    );
+  }
+
+  if (!user || user.role !== "ADMIN") {
+    return (
+      <div className="mx-auto flex max-w-md flex-col items-center px-4 py-16 text-center">
+        <ShieldAlert className="h-12 w-12 text-rose-500" />
+        <h2 className="mt-3 text-lg font-bold">Không có quyền truy cập</h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Khu vực này chỉ dành cho tài khoản Quản trị viên (ADMIN).
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8 sm:px-6 md:flex-row lg:px-8">
-      <aside className="w-full shrink-0 md:w-60">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <aside className="w-full shrink-0 md:w-64">
+        <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
           <p className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
             Quản trị viên
           </p>
-          <nav className="mt-3 flex flex-col gap-1 text-sm font-medium text-slate-700">
-            <Link href="/admin/stats" className="rounded-lg px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700">
-              Thống kê (TV3)
-            </Link>
-            <Link href="/admin/bookings" className="rounded-lg px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700">
-              Quản lý đơn đặt (TV3)
-            </Link>
-            <Link href="/admin/facilities" className="rounded-lg px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700">
-              Quản lý cơ sở (TV2)
-            </Link>
-            <Link href="/admin/courts" className="rounded-lg px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700">
-              Quản lý sân (TV2)
-            </Link>
+          <nav className="mt-3 flex flex-col gap-1 text-sm font-medium">
+            {adminNavItems.map(({ href, label, icon: Icon }) => {
+              const active = pathname === href || pathname.startsWith(`${href}/`);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 transition ${
+                    active
+                      ? "bg-green-50 text-green-700 dark:bg-green-950/70 dark:text-green-300"
+                      : "text-slate-700 hover:bg-green-50/50 dark:text-slate-300 dark:hover:bg-green-950/40"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{label}</span>
+                </Link>
+              );
+            })}
           </nav>
         </div>
       </aside>
-      <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div className="min-w-0 flex-1 rounded-2xl border border-green-100 bg-white p-6 shadow-xs dark:border-green-950 dark:bg-[#0f1c15]">
         {children}
       </div>
     </div>

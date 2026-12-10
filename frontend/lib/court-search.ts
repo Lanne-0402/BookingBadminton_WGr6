@@ -1,4 +1,19 @@
-import type { CourtStatus, SurfaceType } from "@/types";
+import type { CatalogCourt } from "@/lib/catalog";
+import type { CourtStatus, FavoriteCourt, SurfaceType } from "@/types";
+
+export function favoriteCourtSnapshot(court: CatalogCourt, image: string | undefined): FavoriteCourt {
+  return {
+    _id: court._id,
+    slug: court.slug,
+    name: court.name,
+    facilityName: court.facilityId.name,
+    district: court.facilityId.district,
+    surfaceType: court.surfaceType,
+    pricePerHour: court.pricePerHour,
+    peakPricePerHour: court.peakPricePerHour,
+    image,
+  };
+}
 
 export const surfaceLabels: Record<SurfaceType, string> = {
   THAM_PVC: "Thảm PVC",

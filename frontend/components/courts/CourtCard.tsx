@@ -1,19 +1,20 @@
 import Link from "next/link";
 import { ArrowUpRight, MapPin } from "lucide-react";
 import type { CatalogCourt } from "@/lib/catalog";
-import { courtStatusLabels, formatCourtPrice, surfaceLabels } from "@/lib/court-search";
+import { courtStatusLabels, favoriteCourtSnapshot, formatCourtPrice, surfaceLabels } from "@/lib/court-search";
 import CourtPhoto from "./CourtPhoto";
 import FavoriteButton from "./FavoriteButton";
 
 export default function CourtCard({ court }: { court: CatalogCourt }) {
   const facility = court.facilityId;
   const maintenance = court.status === "MAINTENANCE";
+  const cover = court.images[0] || facility.coverImage;
 
   return (
     <article className="group relative min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:border-emerald-300 hover:shadow-md">
       <Link href={"/courts/" + encodeURIComponent(court.slug)} className="block h-full overflow-hidden rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
         <div className="relative aspect-[1.65] overflow-hidden bg-emerald-100">
-          <CourtPhoto src={court.images[0] || facility.coverImage} alt="" sizes="(min-width: 1280px) 300px, (min-width: 640px) 50vw, 100vw" />
+          <CourtPhoto src={cover} alt="" sizes="(min-width: 1280px) 300px, (min-width: 640px) 50vw, 100vw" />
           <span className={"absolute bottom-3 left-3 rounded-full px-2.5 py-1 text-xs font-bold shadow-sm " + (maintenance ? "bg-amber-100 text-amber-950" : "bg-white text-emerald-900")}>
             {courtStatusLabels[court.status]}
           </span>
@@ -33,7 +34,7 @@ export default function CourtCard({ court }: { court: CatalogCourt }) {
           </div>
         </div>
       </Link>
-      <div className="absolute top-3 right-3"><FavoriteButton courtId={court._id} compact /></div>
+      <div className="absolute top-3 right-3"><FavoriteButton court={favoriteCourtSnapshot(court, cover)} /></div>
     </article>
   );
 }

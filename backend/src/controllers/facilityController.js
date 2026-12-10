@@ -1,3 +1,4 @@
+const { matchedData } = require("express-validator");
 const Facility = require("../models/Facility");
 const Court = require("../models/Court");
 const { literalSearch } = require("../utils/search");
@@ -5,7 +6,7 @@ const { catalogError, slugFromName } = require("../utils/catalog");
 
 const getFacilities = async (req, res, next) => {
   try {
-    const { q, district } = req.query;
+    const { q, district } = matchedData(req, { locations: ["query"] });
     const visibility = res.locals.includeInactive ? {} : { isActive: true };
     const filters = { ...visibility };
     if (q) filters.name = literalSearch(q);

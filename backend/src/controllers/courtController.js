@@ -1,4 +1,5 @@
 const { Types } = require("mongoose");
+const { matchedData } = require("express-validator");
 const Court = require("../models/Court");
 const Facility = require("../models/Facility");
 const Booking = require("../models/Booking");
@@ -12,7 +13,7 @@ const getCourts = async (req, res, next) => {
     const {
       q, facility, facilityId = facility, district, surfaceType, minPrice, maxPrice, amenities,
       sortBy = "name", order = "asc", page = 1, limit = 9,
-    } = req.query;
+    } = matchedData(req, { locations: ["query"] });
 
     const includeInactive = res.locals.includeInactive;
     const courtFilters = includeInactive ? {} : { isActive: true };

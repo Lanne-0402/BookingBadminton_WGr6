@@ -1,7 +1,9 @@
 const router = require("express").Router();
-const { query } = require("express-validator");
+const { matchedData, query } = require("express-validator");
 const courtController = require("../controllers/courtController");
 const bookingController = require("../controllers/bookingController");
+const { optionalAuthenticate } = require("../middlewares/optionalAuth");
+const { validateSlotsQuery, validateSlotStreamQuery } = require("../validators/bookingValidator");
 const {
   adminOnly, allowInactiveCatalog, validateCatalogId, validateCatalogBody, serializeCatalogWrite,
 } = require("../middlewares/catalog");
@@ -142,7 +144,10 @@ router.get(
     .isFloat({ min: 0, max: Number.MAX_VALUE }).bail().toFloat(),
   query("maxPrice").optional().isString().bail()
     .isFloat({ min: 0, max: Number.MAX_VALUE }).bail().toFloat()
-    .custom((maxPrice, { req }) => typeof req.query.minPrice !== "number" || maxPrice >= req.query.minPrice)
+    .custom((maxPrice, { req }) => {
+      const { minPrice } = matchedData(req, { locations: ["query"] });
+      return minPrice === undefined || maxPrice >= minPrice;
+    })
     .withMessage("Giá tối đa phải lớn hơn hoặc bằng giá tối thiểu"),
   query("amenities").optional()
     .custom((value) => [value].flat().every((item) => typeof item === "string" && item.trim().length > 0))
@@ -177,7 +182,36 @@ router.get(
  *       200:
  *         description: Danh sách khung giờ available / booked / past
  */
-router.get("/:courtId/slots", bookingController.getAvailableSlots);
+router.get(
+  "/:courtId/slots",
+  optionalAuthenticate,
+  validateSlotsQuery,
+  bookingController.getAvailableSlots
+);
+
+/**
+ * @swagger
+ * /api/courts/{courtId}/slots/stream:
+ *   get:
+ *     summary: Luồng SSE cập nhật trạng thái khung giờ theo thời gian thực (TV3)
+ *     tags: [Bookings]
+ *     parameters:
+ *       - in: path
+ *         name: courtId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: date
+ *         schema: { type: string, example: "2026-12-10" }
+ *     responses:
+ *       200:
+ *         description: Luồng text/event-stream
+ */
+router.get(
+  "/:courtId/slots/stream",
+  validateSlotStreamQuery,
+  bookingController.streamCourtSlots
+);
 
 /**
  * @swagger

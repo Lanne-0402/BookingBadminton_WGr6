@@ -1,7 +1,27 @@
-# Badminton Booking Platform — Đồ Án Cuối Kỳ Lập Trình Web (Nhóm 6)
+# BooBad — Nền Tảng Đặt Lịch Sân Cầu Lông Trực Tuyến
 
-> **Đề tài**: Nền tảng đặt lịch sân cầu lông trực tuyến (Fullstack Monorepo)
-> **Tech Stack**: Next.js (App Router + TypeScript + Tailwind CSS) · Node.js + Express · MongoDB Atlas (Mongoose) · JWT (Email + Password) · TanStack Query · Zustand · React Hook Form + Zod · Cloudinary · Swagger UI
+> **Đề tài cuối kỳ INT1334 – Lập Trình Web (Nhóm 6)**
+> **Tech Stack**: Next.js 16 (App Router + Server Actions + TypeScript + Tailwind CSS v4) · Node.js 22 + Express 5 · MongoDB Atlas (Mongoose + Transactions) · JWT Access/Refresh Rotation · SSE Realtime · TanStack Query · Zustand · React Hook Form + Zod · Cloudinary · Recharts · Swagger UI · Docker Compose
+
+### Tính Năng Nổi Bật & Công Nghệ Đáp Ứng Yêu Cầu Học Phần
+- **Rendering Strategy (3/3)**: **SSR** (`/courts` lọc/tìm kiếm realtime), **ISR** (`/courts/[slug]` `revalidate: 300` + `generateMetadata`), **SSG** (`/login`, `/register`, `/favorites`, `/profile`).
+- **Next.js Server Actions**: Thanh toán VietQR & tự động `revalidatePath` (`/my-bookings`, `/admin/bookings`, `/admin/stats`).
+- **4 Tính Năng Nâng Cao**:
+  1. **Realtime SSE (`text/event-stream`)**: Cập nhật trạng thái khung giờ trống tức thời giữa nhiều người dùng.
+  2. **Upload Ảnh Cloudinary**: Quản trị viên tải nhiều ảnh sân trực tiếp qua Multer + Cloudinary.
+  3. **Thanh Toán Giả Lập VietQR**: Sinh mã QR chuyển khoản + đối chiếu xác nhận đơn đặt.
+  4. **Xuất Hóa Đơn PDF (A4) & Báo Cáo CSV**: In phiếu đặt sân A4 và xuất danh sách đơn an toàn chống CSV Formula Injection.
+- **Kiểm Thử & Bảo Mật**: 56+ Vitest tests (gồm stress test chống đặt trùng đồng thời), Auth tests, Playwright E2E, Rate Limiting, Refresh Token Rotation & Reuse Detection.
+
+### Sơ Đồ Kiến Trúc Hệ Thống
+
+```mermaid
+flowchart LR
+    User["Trình duyệt (Mobile / Desktop)"] -->|HTTPS / SSR / ISR / Server Actions| FE["Frontend — Next.js 16 (Vercel)"]
+    FE -->|REST API + JWT + SSE| BE["Backend — Express 5 API (Railway)"]
+    BE -->|Mongoose + Transactions| DB[("MongoDB Atlas")]
+    BE -->|Multer Upload| CDN["Cloudinary CDN"]
+```
 
 ---
 
@@ -70,6 +90,14 @@ npm run dev    # http://localhost:3000
 ```
 
 Trang chủ và trang chi tiết sân làm mới dữ liệu sau 5 phút. Trang `/courts` lấy kết quả mới từ API cho từng truy vấn, với bộ lọc, sắp xếp và số trang trong URL.
+
+### Cách 2: Chạy nhanh bằng Docker Compose
+Đảm bảo đã tạo `backend/.env` từ `backend/.env.example`, sau đó chạy tại thư mục gốc:
+```bash
+docker compose up --build
+```
+- **Frontend**: `http://localhost:3000`
+- **Backend API & Swagger**: `http://localhost:5000/api/health` · `http://localhost:5000/api-docs`
 
 ---
 
@@ -155,6 +183,7 @@ Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của ph
 
 - **Base URL**: `http://localhost:5000/api`
 - **Authorization Header**: `Authorization: Bearer <accessToken>`
+- **Xử lý lỗi chuẩn (Express 5 + `AppError`)**: Trong `async` controller, chỉ cần `throw new AppError("Mô tả lỗi", 409)` — không cần bọc `try/catch` lặp lại.
 - **Payload `req.user`** *(sau middleware `authenticate`)*:
   ```js
   req.user = { id: "66f1...", email: "an.nguyen@ptit.edu.vn", role: "USER" };
@@ -188,12 +217,13 @@ Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của ph
 
 | Method | Endpoint | Quyền | Mô tả |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Đăng ký (`name`, `email`, `password`, `phone`) → `201` (trùng email → `409`) |
-| `POST` | `/api/auth/login` | Public | Đăng nhập (`email`, `password`) → trả `{ user, accessToken, refreshToken }` |
-| `POST` | `/api/auth/refresh` | Public | Cấp lại `accessToken` mới từ `refreshToken` hợp lệ |
+| `POST` | `/api/auth/register` | Public | Đăng ký (`name`, `email`, `password`, `phone` bắt buộc chuẩn VN) → `201` (trùng email → `409`, rate-limit) |
+| `POST` | `/api/auth/login` | Public | Đăng nhập (`email`, `password`) → trả `{ user, accessToken, refreshToken }` (rate-limit) |
+| `POST` | `/api/auth/refresh` | Public | Cấp lại cặp `accessToken` + `refreshToken` mới (Token Rotation + hash SHA-256 trong DB) |
 | `POST` | `/api/auth/logout` | User | Xóa `refreshToken` khỏi DB |
 | `GET` | `/api/auth/me` | User | Lấy thông tin tài khoản hiện tại |
-| `PUT` | `/api/auth/me` | User | Cập nhật `name`, `phone`, `avatar` |
+| `PUT` | `/api/auth/me` | User | Cập nhật `name`, `phone`, `avatar` (whitelist chống Mass Assignment) |
+| `PATCH` | `/api/auth/change-password` | User | Đổi mật khẩu (`currentPassword`, `newPassword`) & xoay vòng token mới |
 
 ### Nhóm B: Cơ sở & Sân cầu lông (`/api/facilities`, `/api/courts`) — *TV2*
 
@@ -305,9 +335,11 @@ const conflict = await Booking.findOne({
 
 ---
 
-## 7. Hợp Đồng Ghép UI Giữa TV2 & TV3
+## 7. Hợp Đồng Ghép UI Giữa Các Thành Viên
 
-Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn đã tạo sẵn tại `frontend/components/booking/BookingWidget.tsx`:
+1. **TV1 → TV2 (`FavoriteButton`)**: TV2 chỉ cần import `FavoriteButton` từ `@/components/courts/FavoriteButton` và truyền `court` (`FavoriteCourt`) vào thẻ sân hoặc trang chi tiết `/courts/[slug]` — nút tim sẽ tự đồng bộ Zustand `useFavoriteStore` và badge trên Navbar.
+2. **Bảo vệ route Next.js 16 (`frontend/proxy.ts`)**: TV1 đã cấu hình `proxy.ts` (thay thế `middleware.ts` từ Next.js 16) chặn tự động `/my-bookings`, `/profile` và `/admin/*`, kết hợp `AdminLayout` và Axios auto-refresh token tại `frontend/lib/api.ts`.
+3. **TV2 ↔ TV3 (`BookingWidget`)**: Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn đã tạo sẵn tại `frontend/components/booking/BookingWidget.tsx`:
 
 ```tsx
 export interface BookingWidgetProps {
@@ -336,4 +368,43 @@ export interface BookingWidgetProps {
    - `feat: add jwt login and register endpoints`
    - `fix: prevent double booking on overlapping slots`
    - `docs: add swagger specs for courts api`
-4. Mở **Pull Request** vào `main` và review chéo vòng tròn (**TV1 → TV2 → TV3 → TV1**) trước khi Merge.
+4. Mở **Pull Request** vào `main` và review chéo vòng tròn (**TV1 → TV2 → TV3 → TV1**) trước khi Merge (chọn **Create a merge commit**, không squash để giữ lịch sử commit từng thành viên).
+
+---
+
+## 9. Hướng Dẫn Triển Khai Production (MongoDB Atlas + Railway + Vercel)
+
+### 9.1. Database — MongoDB Atlas
+1. Tạo Cluster miễn phí (M0 Replica Set) và database `badminton_booking`.
+2. Vào **Network Access** → thêm IP `0.0.0.0/0` để dịch vụ Backend trên Railway kết nối được.
+3. Chạy `cd backend && npm run seed` một lần với `MONGODB_URI` production để khởi tạo dữ liệu mẫu.
+
+### 9.2. Backend — Railway
+1. Tạo **New Project → Deploy from GitHub Repo** (`BookingBadminton_WGr6`).
+2. Vào **Settings → Source → Root Directory** đặt thành `backend` (Railway tự nhận `backend/Dockerfile` hoặc `npm start`).
+3. Vào **Settings → Deploy → Healthcheck Path** đặt thành `/api/health`.
+4. Cấu hình **Variables**:
+   - `NODE_ENV=production`
+   - `BACKEND_URL=https://<ten-service>.up.railway.app`
+   - `MONGODB_URI=<chuỗi kết nối Atlas>`
+   - `JWT_ACCESS_SECRET=<chuỗi ngẫu nhiên >= 32 ký tự>`
+   - `JWT_REFRESH_SECRET=<chuỗi ngẫu nhiên >= 32 ký tự>`
+   - `ALLOWED_ORIGINS=https://<ten-app>.vercel.app`
+   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+   - `SLOT_HOLD_ENABLED=true`
+   - `ENABLE_BOOKING_TRANSACTION=true`
+5. Bật **Public Networking → Generate Domain** và kiểm tra `GET https://<ten-service>.up.railway.app/api/health`.
+
+### 9.3. Frontend — Vercel
+1. Vào [vercel.com](https://vercel.com) → **Add New Project** → import repo `BookingBadminton_WGr6`.
+2. Đặt **Root Directory** là `frontend`, Framework Preset: **Next.js**.
+3. Cấu hình **Environment Variables**:
+   - `NEXT_PUBLIC_API_URL=https://<ten-service>.up.railway.app/api`
+   - `NEXT_PUBLIC_SITE_URL=https://<ten-app>.vercel.app`
+   - `JWT_ACCESS_SECRET=<trùng chính xác với JWT_ACCESS_SECRET trên Railway>` (để `proxy.ts` xác thực chữ ký JWT bằng `jose`)
+4. Nhấn **Deploy** — mỗi lần merge vào `main`, Vercel và Railway tự động triển khai bản mới.
+
+### 9.4. Đường Dẫn Live Demo *(cập nhật sau khi hoàn tất deploy)*
+- **Frontend (Vercel)**: *(cập nhật sau khi deploy)*
+- **Backend API (Railway)**: *(cập nhật sau khi deploy)*
+- **Swagger API Docs**: *(cập nhật sau khi deploy)* `/api-docs`

@@ -6,7 +6,7 @@ import BookingWidget from "@/components/booking/BookingWidget";
 import CourtGallery from "@/components/courts/CourtGallery";
 import FavoriteButton from "@/components/courts/FavoriteButton";
 import { getCourt, siteUrl } from "@/lib/catalog";
-import { catalogImageUrl, courtStatusLabels, formatCourtPrice, surfaceLabels } from "@/lib/court-search";
+import { catalogImageUrl, courtStatusLabels, favoriteCourtSnapshot, formatCourtPrice, surfaceLabels } from "@/lib/court-search";
 
 export const revalidate = 300;
 
@@ -77,7 +77,7 @@ export default async function CourtDetailPage({ params }: CourtDetailProps) {
                 <MapPin className="mt-0.5 size-4 shrink-0 text-emerald-800" aria-hidden="true" /> {facility.address}
               </p>
             </div>
-            <FavoriteButton courtId={court._id} />
+            <FavoriteButton showLabel court={favoriteCourtSnapshot(court, photos[0])} />
           </div>
         </div>
       </header>

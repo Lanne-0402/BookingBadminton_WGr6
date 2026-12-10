@@ -3,7 +3,9 @@ import type { ApiResponse, Court, Facility, PaginatedResponse } from "@/types";
 export type FacilitySummary = Facility & { courtCount: number };
 export type CatalogCourt = Omit<Court, "facilityId"> & { facilityId: Facility };
 
-const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api").replace(/\/+$/, "");
+const apiBase = (
+  process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api"
+).replace(/\/+$/, "");
 
 async function readData<T>(response: Response): Promise<T> {
   if (!response.ok) {

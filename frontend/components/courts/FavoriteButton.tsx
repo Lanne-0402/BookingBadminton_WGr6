@@ -1,26 +1,51 @@
 "use client";
 
 import { Heart } from "lucide-react";
+import toast from "react-hot-toast";
 import { useFavoriteStore } from "@/store/useFavoriteStore";
+import type { FavoriteCourt } from "@/types";
 
-export default function FavoriteButton({ courtId, compact = false }: { courtId: string; compact?: boolean }) {
-  const favorite = useFavoriteStore((state) => state.favoriteIds.includes(courtId));
-  const toggleFavorite = useFavoriteStore((state) => state.toggleFavorite);
-  const label = favorite ? "Bỏ yêu thích" : "Thêm vào yêu thích";
+interface FavoriteButtonProps {
+  court: FavoriteCourt;
+  showLabel?: boolean;
+  className?: string;
+}
+
+/**
+ * Component tái sử dụng cho TV2 (gắn vào Card sân ở /courts và trang chi tiết /courts/[slug]).
+ */
+export default function FavoriteButton({
+  court,
+  showLabel = false,
+  className = "",
+}: FavoriteButtonProps) {
+  const isFav = useFavoriteStore((s) => s.favorites.some((item) => item._id === court._id));
+  const toggleFavorite = useFavoriteStore((s) => s.toggleFavorite);
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const added = toggleFavorite(court);
+    if (added) {
+      toast.success(`Đã lưu "${court.name}" vào yêu thích`);
+    } else {
+      toast("Đã bỏ khỏi danh sách yêu thích");
+    }
+  };
 
   return (
     <button
       type="button"
-      aria-label={label}
-      aria-pressed={favorite}
-      onClick={() => toggleFavorite(courtId)}
-      className={
-        "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-slate-200 bg-white text-sm font-semibold text-slate-700 shadow-sm transition hover:border-rose-200 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 " +
-        (compact ? "size-10" : "min-h-11 px-4")
-      }
+      onClick={handleClick}
+      aria-label={isFav ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition ${
+        isFav
+          ? "border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-400"
+          : "border-green-100 bg-white text-slate-600 hover:border-rose-200 hover:text-rose-600 dark:border-green-900/70 dark:bg-[#0f1c15] dark:text-slate-300 dark:hover:text-rose-400"
+      } ${className}`}
     >
-      <Heart className={"size-[18px]" + (favorite ? " fill-rose-500 text-rose-500" : "")} aria-hidden="true" />
-      {!compact && (favorite ? "Đã yêu thích" : "Yêu thích")}
+      <Heart className={`h-4 w-4 ${isFav ? "fill-current" : ""}`} />
+      {showLabel && <span>{isFav ? "Đã thích" : "Yêu thích"}</span>}
     </button>
   );
 }
