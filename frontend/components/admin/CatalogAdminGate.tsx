@@ -33,15 +33,15 @@ export default function CatalogAdminGate({ title, children }: {
     <section>
       <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
       {!hydrated ? (
-        <p className="mt-4 text-sm text-slate-600" role="status">Đang kiểm tra phiên đăng nhập…</p>
+        <p className="mt-4 text-sm text-muted-foreground" role="status">Đang kiểm tra phiên đăng nhập…</p>
       ) : (
-        <div className="mt-5 flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4">
-          <LockKeyhole className="mt-0.5 size-5 shrink-0 text-emerald-800" aria-hidden="true" />
+        <div className="mt-5 flex items-start gap-3 rounded-xl border border-border bg-muted px-4 py-4">
+          <LockKeyhole className="mt-0.5 size-5 shrink-0 text-green-800 dark:text-green-300" aria-hidden="true" />
           <div>
-            <p className="text-sm font-semibold text-slate-800">
+            <p className="text-sm font-semibold text-foreground">
               {user && token ? "Trang này dành cho quản trị viên." : "Cần đăng nhập bằng tài khoản quản trị."}
             </p>
-            {(!user || !token) && <Link href="/login" className="mt-2 inline-block text-sm font-semibold text-emerald-800 underline underline-offset-4">Đến trang đăng nhập</Link>}
+            {(!user || !token) && <Link href="/login" className="mt-2 inline-block text-sm font-semibold text-green-800 dark:text-green-300 underline underline-offset-4">Đến trang đăng nhập</Link>}
           </div>
         </div>
       )}
