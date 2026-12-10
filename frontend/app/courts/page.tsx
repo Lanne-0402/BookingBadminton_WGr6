@@ -9,7 +9,7 @@ import { courtQuery, courtsHref, courtSorts, type CourtSearchParams } from "@/li
 
 export const metadata: Metadata = {
   title: "Danh sách sân cầu lông",
-  description: "Tìm sân cầu lông theo khu vực, mặt sân, giá mỗi giờ và tiện ích trên ShuttleBook.",
+  description: "Tìm sân cầu lông theo khu vực, mặt sân, giá mỗi giờ và tiện ích trên BooBad.",
   alternates: { canonical: siteUrl("/courts") },
 };
 

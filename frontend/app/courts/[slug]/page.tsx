@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: CourtDetailProps): Promise<Me
   const description = [
     court.name + " tại " + facility.district + ".",
     surfaceLabels[court.surfaceType] + ", giá giờ thường " + formatCourtPrice(court.pricePerHour) + "/giờ.",
-    "Xem địa chỉ, giờ mở cửa và tiện ích trên ShuttleBook.",
+    "Xem địa chỉ, giờ mở cửa và tiện ích trên BooBad.",
   ].join(" ");
   const url = siteUrl("/courts/" + encodeURIComponent(court.slug));
   const photo = [...court.images, facility.coverImage].map(catalogImageUrl).find(Boolean);
@@ -38,7 +38,7 @@ export async function generateMetadata({ params }: CourtDetailProps): Promise<Me
     openGraph: {
       type: "website",
       locale: "vi_VN",
-      siteName: "ShuttleBook",
+      siteName: "BooBad",
       title,
       description,
       url,
