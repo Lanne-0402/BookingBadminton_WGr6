@@ -11,6 +11,16 @@ export interface User {
   avatar?: string;
   role: UserRole;
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface AuthPayload extends AuthTokens {
+  user: User;
 }
 
 export interface Facility {
@@ -41,12 +51,30 @@ export interface Court {
   isActive: boolean;
 }
 
+/**
+ * Snapshot tóm tắt của sân lưu trong Zustand useFavoriteStore.
+ * TV2 chỉ cần truyền đối tượng này vào <FavoriteButton court={...} />.
+ */
+export interface FavoriteCourt {
+  _id: string;
+  slug: string;
+  name: string;
+  facilityName: string;
+  district: string;
+  surfaceType: SurfaceType;
+  pricePerHour: number;
+  peakPricePerHour: number;
+  image?: string;
+}
+
 export interface TimeSlot {
   startTime: string;
   endTime: string;
   price: number;
   isPeak: boolean;
-  status: "available" | "booked" | "past";
+  status: "available" | "booked" | "past" | "held";
+  heldByMe?: boolean;
+  holdExpiresAt?: string;
 }
 
 export interface BookingQuote {
@@ -61,6 +89,9 @@ export interface BookingQuote {
   extrasTotal: number;
   totalPrice: number;
 }
+
+export type PaymentStatus = "UNPAID" | "PAID" | "REFUNDED";
+export type PaymentMethod = "VIETQR" | "CASH";
 
 export interface Booking {
   _id: string;
@@ -83,6 +114,10 @@ export interface Booking {
   discountAmount: number;
   totalPrice: number;
   status: BookingStatus;
+  paymentStatus?: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string | null;
+  paymentRef?: string;
   note?: string;
   cancelReason?: string;
   createdAt: string;
@@ -94,6 +129,17 @@ export interface ApiResponse<T> {
   data: T;
 }
 
+export interface ApiFieldError {
+  field: string;
+  message: string;
+}
+
+export interface ApiErrorBody {
+  success: false;
+  message: string;
+  errors?: ApiFieldError[];
+}
+
 export interface PaginatedResponse<T> {
   success: boolean;
   data: T[];
@@ -103,4 +149,117 @@ export interface PaginatedResponse<T> {
     total: number;
     totalPages: number;
   };
+}
+
+export interface SlotsResponse {
+  courtId: string;
+  date: string;
+  courtStatus: CourtStatus;
+  holdEnabled: boolean;
+  openTime: string;
+  closeTime: string;
+  slots: TimeSlot[];
+}
+
+export interface BookingHold {
+  holdId: string;
+  userId: string;
+  courtId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  slots: string[];
+  expiresAt: string;
+  ttlSeconds: number;
+}
+
+export interface CreateSlotHoldPayload {
+  courtId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface ReleaseSlotHoldResponse {
+  holdId: string;
+  released: boolean;
+}
+
+export interface BookingQuotePayload {
+  courtId: string;
+  startTime: string;
+  endTime: string;
+  racketCount?: number;
+  shuttlecockTubes?: number;
+}
+
+export interface CreateBookingPayload {
+  courtId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  customerName: string;
+  customerPhone: string;
+  racketCount?: number;
+  shuttlecockTubes?: number;
+  note?: string;
+  holdId?: string;
+}
+
+export interface MyBookingsQuery {
+  status?: BookingStatus;
+  page?: number;
+  limit?: number;
+}
+
+export interface AdminBookingsQuery {
+  q?: string;
+  status?: BookingStatus;
+  date?: string;
+  facilityId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface UpdateBookingStatusPayload {
+  status: BookingStatus;
+  cancelReason?: string;
+}
+
+export interface TopCourtStat {
+  courtId: string;
+  courtName: string;
+  facilityName: string;
+  revenue: number;
+  bookingCount: number;
+}
+
+export interface DailyRevenueStat {
+  date: string;
+  revenue: number;
+  bookingCount: number;
+}
+
+export interface PaymentSummaryStat {
+  paidRevenue: number;
+  unpaidRevenue: number;
+  refundedAmount: number;
+  paidCount: number;
+  unpaidCount: number;
+  refundedCount: number;
+}
+
+export interface StatsOverview {
+  totalRevenue: number;
+  totalBookings: number;
+  bookingsByStatus: Record<BookingStatus, number>;
+  paymentSummary?: PaymentSummaryStat;
+  today: {
+    date: string;
+    bookedHours: number;
+    totalAvailableHours: number;
+    occupancyRate: number;
+  };
+  topCourts: TopCourtStat[];
+  revenueLast7Days: DailyRevenueStat[];
 }
