@@ -7,8 +7,8 @@ import toast from "react-hot-toast";
 import { describeCatalogError } from "@/lib/admin-catalog";
 
 export const primaryButton = "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white transition hover:bg-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 disabled:cursor-not-allowed disabled:opacity-50";
-export const secondaryButton = "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-emerald-300 hover:text-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-50";
-export const catalogInput = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 outline-emerald-700 placeholder:text-slate-500 aria-invalid:border-rose-600 disabled:opacity-60";
+export const secondaryButton = "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground transition hover:border-emerald-300 hover:text-green-900 dark:hover:text-green-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-50";
+export const catalogInput = "w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-emerald-700 placeholder:text-muted-foreground aria-invalid:border-rose-600 disabled:opacity-60";
 
 export function catalogSuccess(message: string) {
   toast.success(message, { position: "bottom-center", style: { pointerEvents: "none" } });
@@ -19,7 +19,7 @@ export function CatalogError({ error, onRetry }: { error: unknown; onRetry?: () 
   return (
     <div role="alert" className={
       "flex flex-wrap items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm " +
-      (conflict ? "border-amber-300 bg-amber-50 text-amber-950" : "border-rose-200 bg-rose-50 text-rose-900")
+      (conflict ? "border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-950 dark:text-amber-200" : "border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/55 text-rose-900 dark:text-rose-200")
     }>
       <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <p className="min-w-0 flex-1">{message}</p>
@@ -51,11 +51,11 @@ export function CatalogDialog({ title, onClose, busy, children }: {
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-950 shadow-2xl backdrop:bg-slate-950/55"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-slate-950/55"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
         <h2 id={headingId} className="text-lg font-bold tracking-tight">{title}</h2>
-        <button type="button" aria-label="Đóng hộp thoại" disabled={busy} onClick={onClose} className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" aria-label="Đóng hộp thoại" disabled={busy} onClick={onClose} className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-muted/75 focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
           <X className="size-5" aria-hidden="true" />
         </button>
       </div>
@@ -74,17 +74,17 @@ export function CatalogField({ id, label, error, hint, className, children }: {
 }) {
   return (
     <div className={"min-w-0 space-y-1.5 " + (className ?? "")}>
-      <label htmlFor={id} className="block text-sm font-semibold text-slate-800">{label}</label>
+      <label htmlFor={id} className="block text-sm font-semibold text-foreground">{label}</label>
       {children}
-      {error ? <p id={id + "-help"} className="text-xs text-rose-700">{error}</p> : (
-        hint && <p id={id + "-help"} className="text-xs text-slate-600">{hint}</p>
+      {error ? <p id={id + "-help"} className="text-xs text-rose-700 dark:text-rose-300">{error}</p> : (
+        hint && <p id={id + "-help"} className="text-xs text-muted-foreground">{hint}</p>
       )}
     </div>
   );
 }
 
 export function CatalogVisibility({ visible, maintenance }: { visible: boolean; maintenance?: boolean }) {
-  const color = !visible ? "bg-slate-100 text-slate-700" : maintenance ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900";
+  const color = !visible ? "bg-muted text-foreground" : maintenance ? "bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200" : "bg-green-100 dark:bg-green-950/70 text-green-900 dark:text-green-200";
   return (
     <span className={"inline-flex rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap " + color}>
       {!visible ? "Đã ẩn" : maintenance ? "Bảo trì" : "Đang hiển thị"}
@@ -110,7 +110,7 @@ export function DeleteCatalogDialog({ kind, name, remove, refresh, onClose }: {
 
   return (
     <CatalogDialog title={"Xóa " + kind + "?"} onClose={onClose} busy={deletion.isPending}>
-      <p className="text-sm leading-relaxed text-slate-700">
+      <p className="text-sm leading-relaxed text-foreground">
         “{name}” sẽ được ẩn khỏi danh sách công khai. Lịch sử đặt sân vẫn được giữ.
       </p>
       {deletion.error && <div className="mt-4"><CatalogError error={deletion.error} /></div>}

@@ -10,8 +10,8 @@ import { useAuthStore } from "@/store/useAuthStore";
 const adminNavItems = [
   { href: "/admin/stats", label: "Thống kê doanh thu", icon: BarChart3 },
   { href: "/admin/bookings", label: "Quản lý đơn đặt", icon: CalendarClock },
-  { href: "/admin/facilities", label: "Quản lý cơ sở (TV2)", icon: Building2 },
-  { href: "/admin/courts", label: "Quản lý sân (TV2)", icon: LayoutGrid },
+  { href: "/admin/facilities", label: "Quản lý cơ sở", icon: Building2 },
+  { href: "/admin/courts", label: "Quản lý sân", icon: LayoutGrid },
 ];
 
 /**

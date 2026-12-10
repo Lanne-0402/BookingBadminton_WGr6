@@ -7,7 +7,7 @@ import { useState } from "react";
 import type { FacilitySummary } from "@/lib/catalog";
 import { surfaceLabels } from "@/lib/court-search";
 
-const fieldClass = "mt-1.5 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-800 focus:border-emerald-600 focus:outline-emerald-600";
+const fieldClass = "mt-1.5 min-h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal text-foreground focus:border-emerald-600 focus:outline-emerald-600";
 
 export default function CourtFilters({ search, facilities }: {
   search: string;
@@ -26,26 +26,26 @@ export default function CourtFilters({ search, facilities }: {
     .filter((key) => query.has(key)).length + selectedAmenities.length;
 
   return (
-    <aside className="self-start rounded-2xl border border-slate-200 bg-white">
+    <aside className="self-start rounded-2xl border border-border bg-card">
       <button
         type="button"
-        className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 text-sm font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-emerald-600 lg:hidden"
+        className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 text-sm font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-emerald-600 lg:hidden"
         aria-expanded={expanded}
         aria-controls="court-filters"
         onClick={() => setExpanded(!expanded)}
       >
         <span className="flex items-center gap-2"><SlidersHorizontal className="size-4" aria-hidden="true" /> Bộ lọc</span>
-        <span className="text-emerald-800">{filterCount ? filterCount + " đã chọn" : expanded ? "Thu gọn" : "Mở bộ lọc"}</span>
+        <span className="text-green-800 dark:text-green-300">{filterCount ? filterCount + " đã chọn" : expanded ? "Thu gọn" : "Mở bộ lọc"}</span>
       </button>
-      <div id="court-filters" className={(expanded ? "block" : "hidden") + " border-t border-slate-100 p-4 lg:block lg:border-t-0 lg:p-5"}>
+      <div id="court-filters" className={(expanded ? "block" : "hidden") + " border-t border-border p-4 lg:block lg:border-t-0 lg:p-5"}>
         <h2 className="hidden items-center gap-2 text-base font-bold lg:flex">
-          <SlidersHorizontal className="size-4 text-emerald-700" aria-hidden="true" /> Bộ lọc
+          <SlidersHorizontal className="size-4 text-green-700 dark:text-green-300" aria-hidden="true" /> Bộ lọc
         </h2>
         <Form action="/courts" className="space-y-4 lg:mt-5">
           <label className="block text-sm font-semibold">
             Tên sân
             <span className="relative block">
-              <Search className="pointer-events-none absolute top-1/2 left-3 mt-0.5 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 mt-0.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <input type="search" name="q" defaultValue={query.get("q") ?? ""} placeholder="Ví dụ: Sân A1" className={fieldClass + " pl-9"} />
             </span>
           </label>
@@ -81,11 +81,11 @@ export default function CourtFilters({ search, facilities }: {
             </div>
           </fieldset>
           {amenities.length > 0 && (
-            <fieldset className="border-t border-slate-100 pt-2">
+            <fieldset className="border-t border-border pt-2">
               <legend className="pr-2 text-sm font-semibold">Tiện ích</legend>
               <div className="grid grid-cols-2 gap-x-3 lg:grid-cols-1">
                 {amenities.map((amenity) => (
-                  <label key={amenity} className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+                  <label key={amenity} className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm text-foreground">
                     <input type="checkbox" name="amenities" value={amenity} defaultChecked={selectedAmenities.includes(amenity)} className="size-4 accent-emerald-700" />
                     {amenity}
                   </label>
@@ -101,7 +101,7 @@ export default function CourtFilters({ search, facilities }: {
               Áp dụng bộ lọc
             </button>
             {filterCount > 0 && (
-              <Link href="/courts" className="rounded-lg py-2 text-center text-sm font-semibold text-slate-600 hover:text-emerald-800">Xóa bộ lọc</Link>
+              <Link href="/courts" className="rounded-lg py-2 text-center text-sm font-semibold text-muted-foreground hover:text-green-800 dark:hover:text-green-300">Xóa bộ lọc</Link>
             )}
           </div>
         </Form>
