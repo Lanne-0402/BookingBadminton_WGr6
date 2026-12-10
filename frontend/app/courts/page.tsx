@@ -4,6 +4,7 @@ import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Search, SlidersHor
 import { Fragment, Suspense } from "react";
 import CourtCard from "@/components/courts/CourtCard";
 import CourtFilters from "@/components/courts/CourtFilters";
+import CourtListSkeleton from "@/components/courts/CourtListSkeleton";
 import { getCourts, getFacilities, siteUrl } from "@/lib/catalog";
 import { courtQuery, courtsHref, courtSorts, type CourtSearchParams } from "@/lib/court-search";
 
@@ -84,22 +85,6 @@ function CourtSort({ query }: { query: URLSearchParams }) {
   );
 }
 
-function ResultsSkeleton() {
-  return (
-    <div role="status" aria-label="Đang tải danh sách sân" className="grid animate-pulse gap-6 lg:grid-cols-[260px_minmax(0,1fr)] motion-reduce:animate-none">
-      <div className="h-12 rounded-2xl border border-border bg-muted lg:h-[29rem]" />
-      <div>
-        <div className="mb-5 h-10 w-44 rounded-xl bg-muted" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }, (_, index) => (
-            <div key={index} className="h-64 rounded-2xl border border-border bg-muted" />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 async function CourtResults({ query }: { query: URLSearchParams }) {
   const [facilities, results] = await Promise.all([getFacilities().catch(() => []), getCourts(query)]);
   const keyword = query.get("q");
@@ -165,7 +150,7 @@ export default async function CourtsPage({ searchParams }: { searchParams: Promi
         </div>
       </header>
       <div className="mx-auto max-w-7xl px-4 pt-6 pb-14 sm:px-6 sm:pt-8 lg:px-8">
-        <Suspense key={query.toString()} fallback={<ResultsSkeleton />}>
+        <Suspense key={query.toString()} fallback={<CourtListSkeleton />}>
           <CourtResults query={query} />
         </Suspense>
       </div>
