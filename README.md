@@ -265,42 +265,22 @@ Collection gồm bốn API đọc, CRUD Admin, upload ảnh và hai ca `409`. Ch
 2. Đặt `baseUrl` là URL backend kèm `/api`, mặc định `http://127.0.0.1:5000/api`. Điền access token của tài khoản Admin vào giá trị local của `adminToken` hoặc vào environment riêng trong Postman.
 3. Cấu hình Cloudinary trên backend trước khi chạy toàn bộ. Trong Postman Desktop, dùng **Import** với [Collection TV2](postman/tv2-catalog.postman_collection.json), đặt thư mục làm việc là thư mục gốc repo hoặc chọn lại [ảnh mẫu](postman/fixtures/court.png) ở trường `images` của request upload, rồi dùng **Run collection** theo thứ tự mặc định. Trường hợp dùng Cloudinary thật, ảnh thử nghiệm vẫn còn trên Cloudinary sau khi sân bị ẩn.
 
-Trên nhánh hiện tại, API đăng nhập đang phát triển. Có thể tạo access token ngắn hạn cho tài khoản seed bằng PowerShell từ thư mục gốc repo. Lệnh đọc cấu hình backend local và dùng cùng `JWT_ACCESS_SECRET` với backend mẫu.
+Đăng nhập bằng tài khoản Admin từ seed để lấy access token. Chạy các lệnh sau trong cùng cửa sổ PowerShell, từ thư mục gốc repo. Đổi `$baseUrl` nếu backend chạy ở cổng khác.
 
 ```powershell
-Set-Location backend
-$adminToken = @'
-const mongoose = require("mongoose");
-const jwt = require("jsonwebtoken");
-const User = require("./src/models/User");
-
-async function createDemoToken() {
-  await mongoose.connect(process.env.MONGODB_URI);
-  const admin = await User.findOne({ email: "admin@badminton.vn", role: "ADMIN" });
-  if (!admin) throw new Error("Admin demo not found. Run seed first.");
-  const claims = { id: String(admin._id), email: admin.email, role: admin.role };
-  console.log(jwt.sign(claims, process.env.JWT_ACCESS_SECRET, { expiresIn: "30m" }));
-}
-
-createDemoToken()
-  .catch((error) => { console.error(error.message); process.exitCode = 1; })
-  .finally(() => mongoose.disconnect());
-'@ | node -r dotenv/config -
-Set-Location ..
-```
-
-Để chạy qua Newman trên PowerShell, giữ biến `$adminToken` trong cùng terminal và chạy từ thư mục gốc repo. Thay `baseUrl` nếu backend dùng cổng khác.
-
-```powershell
-npx --yes newman@6.2.2 run postman/tv2-catalog.postman_collection.json --env-var "baseUrl=http://127.0.0.1:5000/api" --env-var "adminToken=$adminToken"
+$baseUrl = 'http://127.0.0.1:5000/api'
+$credentials = @{ email = 'admin@badminton.vn'; password = 'Admin@123' } | ConvertTo-Json
+$login = Invoke-RestMethod -Uri "$baseUrl/auth/login" -Method Post -ContentType 'application/json' -Body $credentials
+$adminToken = $login.data.accessToken
+npx --yes newman@6.2.2 run postman/tv2-catalog.postman_collection.json --env-var "baseUrl=$baseUrl" --env-var "adminToken=$adminToken"
 ```
 
 Newman báo `409` là đạt khi xóa cơ sở còn sân chưa ẩn hoặc xóa sân còn đơn chưa đến giờ kết thúc. Các request cuối kiểm tra Admin vẫn đọc được bản ghi đã ẩn và URL ảnh, còn API công khai trả `404`.
 
-**Kết quả kiểm thử với Cloudinary thật — 08/12/2026**
+**Kết quả kiểm thử với Cloudinary thật sau khi đồng bộ `main` — 10/12/2026**
 
-- Newman 6.2.2 chạy bộ 18 request trên MongoDB mẫu riêng. **18/18 kiểm tra đạt**, gồm cả hai trường hợp xóa trả `409`.
-- `POST /api/courts/:id/images` trả `200 OK`. URL HTTPS trong `data.images` khớp với URL trong trường `images` của sân khi đọc lại sau khi khởi động lại MongoDB mẫu.
+- Newman 6.2.2 chạy bộ 18 request trên MongoDB mẫu riêng bằng token lấy từ API đăng nhập Admin. **18/18 kiểm tra đạt**, gồm cả hai trường hợp xóa trả `409`.
+- `POST /api/courts/:id/images` trả `200 OK`. URL HTTPS trong `data.images` khớp với URL đọc lại từ trường `images` trong MongoDB.
 - Truy cập URL đã lưu trả `200 OK` và `Content-Type: image/png`. Ảnh giải mã được ở kích thước 32 × 32 px và khớp với ảnh mẫu trong Collection.
 
 ### Nhóm C: Đặt lịch, Báo giá & Thống kê (`/api/bookings`, `/api/stats`) — *TV3*
