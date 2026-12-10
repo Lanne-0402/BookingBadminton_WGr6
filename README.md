@@ -66,15 +66,17 @@ cd BookingBadminton_WGr6
 ```
 
 - Tạo `backend/.env` từ `backend/.env.example` và điền `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, thông tin Cloudinary.
-- Tạo `frontend/.env.local` từ `frontend/.env.example`.
+- Frontend mặc định gọi `http://localhost:5000/api`. Nếu backend chạy ở địa chỉ khác, đặt `NEXT_PUBLIC_API_URL` trong `frontend/.env.local`. Đặt `SITE_URL` thành địa chỉ frontend công khai trước khi build để sinh URL canonical và chia sẻ đúng domain.
 
 ### Bước 2: Chạy Backend
 ```bash
 cd backend
 npm install
-npm run seed   # Khởi tạo dữ liệu mẫu (4 cơ sở, 12 sân, 5 đơn đặt, 3 tài khoản)
+npm run seed   # Khởi tạo dữ liệu mẫu (4 cơ sở, 16 sân, 5 đơn đặt, 3 tài khoản)
 npm run dev    # http://localhost:5000 | Swagger: http://localhost:5000/api-docs
 ```
+
+Chỉ chạy `npm run seed` với database mẫu. Script xóa dữ liệu cũ trong bốn collection trước khi tạo lại dữ liệu mẫu.
 
 **Tài khoản demo sau khi chạy `npm run seed`**:
 - **Admin**: `admin@badminton.vn` / `Admin@123`
@@ -86,6 +88,8 @@ cd frontend
 npm install
 npm run dev    # http://localhost:3000
 ```
+
+Trang chủ và trang chi tiết sân làm mới dữ liệu sau 5 phút. Trang `/courts` lấy kết quả mới từ API cho từng truy vấn, với bộ lọc, sắp xếp và số trang trong URL.
 
 ### Cách 2: Chạy nhanh bằng Docker Compose
 Đảm bảo đã tạo `backend/.env` từ `backend/.env.example`, sau đó chạy tại thư mục gốc:
@@ -229,13 +233,55 @@ Mỗi thành viên phụ trách **trọn gói cả Backend + Frontend** của ph
 | `GET` | `/api/facilities/:slug` | Public | Chi tiết cụm sân + danh sách sân trực thuộc |
 | `POST` | `/api/facilities` | Admin | Tạo cơ sở mới → `201` (trùng tên/slug → `409`) |
 | `PUT` | `/api/facilities/:id` | Admin | Cập nhật thông tin cơ sở |
-| `DELETE` | `/api/facilities/:id` | Admin | Xóa cơ sở — **trả `409` nếu vẫn còn sân đang hoạt động** |
+| `DELETE` | `/api/facilities/:id` | Admin | Ẩn cơ sở. Trả `409` nếu còn sân chưa ẩn, kể cả sân bảo trì |
 | `GET` | `/api/courts` | Public | Lọc theo `q`, `facilityId`, `district`, `surfaceType`, `minPrice`, `maxPrice`, `amenities`, `sortBy`, `order`, `page`, `limit` |
 | `GET` | `/api/courts/:slug` | Public | Chi tiết sân (populate `facilityId`) |
 | `POST` | `/api/courts` | Admin | Thêm sân mới → `201` |
 | `PUT` | `/api/courts/:id` | Admin | Cập nhật sân / đổi trạng thái (`ACTIVE` / `MAINTENANCE`) |
 | `POST` | `/api/courts/:id/images` | Admin | Upload ảnh sân lên Cloudinary (`multipart/form-data`, field `images`) |
-| `DELETE` | `/api/courts/:id` | Admin | Ẩn/xóa sân — **trả `409` nếu còn đơn `PENDING`/`CONFIRMED` sắp tới** |
+| `DELETE` | `/api/courts/:id` | Admin | Ẩn sân. Trả `409` nếu còn đơn `PENDING` hoặc `CONFIRMED` chưa tới giờ kết thúc |
+
+**Quy ước API đọc cơ sở và sân**
+
+- Mặc định chỉ trả cơ sở và sân có `isActive: true`. Sân thuộc cơ sở đã ẩn cũng bị ẩn. Sân bảo trì vẫn xuất hiện nếu chưa bị ẩn.
+- Admin có thể thêm `includeInactive=true` vào cả bốn API đọc để lấy thêm bản ghi đã ẩn. Khi đó `courtCount` đếm cả sân đã ẩn.
+- `GET /api/courts` chấp nhận `facility` làm tên tương đương cho `facilityId`. Nếu gửi cả hai, dùng cùng một ID.
+- `q` tìm theo một phần tên, không phân biệt hoa thường. `district` dùng đúng giá trị trong dữ liệu cơ sở.
+- Danh sách cơ sở trả `data[].courtCount` tính theo số sân công khai. Chi tiết cơ sở trả `data.courts`. Danh sách và chi tiết sân đều trả dữ liệu cơ sở trong `facilityId`.
+- `minPrice` và `maxPrice` so sánh với giá giờ thường `pricePerHour`. Để lọc cơ sở có đủ nhiều tiện ích, lặp tham số `amenities`, ví dụ `?amenities=Wifi&amenities=C%C4%83n%20tin`.
+- Dùng `sortBy=price|name`, `order=asc|desc`, mặc định `sortBy=name&order=asc&page=1&limit=9`. `limit` nhận từ 1 đến 50. Tham số sai trả `422`, slug không tìm thấy trả `404`.
+
+**Quản lý danh mục và ảnh sân**
+
+- Khi tạo, có thể bỏ `slug` để hệ thống sinh từ tên cơ sở hoặc từ slug cơ sở và tên sân. Đổi tên giữ nguyên slug hiện tại. `PUT` cập nhật các trường gửi lên. `isActive` được cập nhật qua thao tác `DELETE`.
+- Thao tác ẩn và chuyển cơ sở của sân kiểm tra đơn `PENDING` và `CONFIRMED` theo giờ Việt Nam. Đơn trong tương lai hoặc chưa tới giờ kết thúc chặn thao tác với `409`. Bản ghi đã ẩn vẫn được giữ để lịch sử đặt sân tham chiếu được.
+- Cấu hình `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` và `CLOUDINARY_API_SECRET` ở backend. Gửi từ 1 đến 5 ảnh JPEG, PNG hoặc WebP, mỗi ảnh dưới 5 MiB, bằng trường multipart `images`. API thêm các URL HTTPS vào cuối `data.images` sau khi tải xong cả lô.
+
+#### Chạy Postman Collection của TV2
+
+Collection gồm bốn API đọc, CRUD Admin, upload ảnh và hai ca `409`. Chạy từ đầu để tự lưu ID và slug giữa các request. Collection dùng tên riêng cho mỗi lượt chạy và ẩn sân, cơ sở kiểm thử ở cuối lượt.
+
+1. Chạy `npm run seed` trên database mẫu rồi khởi động backend theo mục Cài đặt. Ca xóa sân dùng đơn `CONFIRMED` của sân `thu-duc-san-01-tham-pvc` trong seed. Nếu đơn mẫu đã qua giờ kết thúc, chạy lại seed trên database mẫu.
+2. Đặt `baseUrl` là URL backend kèm `/api`, mặc định `http://127.0.0.1:5000/api`. Điền access token của tài khoản Admin vào giá trị local của `adminToken` hoặc vào environment riêng trong Postman.
+3. Cấu hình Cloudinary trên backend trước khi chạy toàn bộ. Trong Postman Desktop, dùng **Import** với [Collection TV2](postman/tv2-catalog.postman_collection.json), đặt thư mục làm việc là thư mục gốc repo hoặc chọn lại [ảnh mẫu](postman/fixtures/court.png) ở trường `images` của request upload, rồi dùng **Run collection** theo thứ tự mặc định. Trường hợp dùng Cloudinary thật, ảnh thử nghiệm vẫn còn trên Cloudinary sau khi sân bị ẩn.
+
+Đăng nhập bằng tài khoản Admin từ seed để lấy access token. Chạy các lệnh sau trong cùng cửa sổ PowerShell, từ thư mục gốc repo. Đổi `$baseUrl` nếu backend chạy ở cổng khác.
+
+```powershell
+$baseUrl = 'http://127.0.0.1:5000/api'
+$credentials = @{ email = 'admin@badminton.vn'; password = 'Admin@123' } | ConvertTo-Json
+$login = Invoke-RestMethod -Uri "$baseUrl/auth/login" -Method Post -ContentType 'application/json' -Body $credentials
+$adminToken = $login.data.accessToken
+npx --yes newman@6.2.2 run postman/tv2-catalog.postman_collection.json --env-var "baseUrl=$baseUrl" --env-var "adminToken=$adminToken"
+```
+
+Newman báo `409` là đạt khi xóa cơ sở còn sân chưa ẩn hoặc xóa sân còn đơn chưa đến giờ kết thúc. Các request cuối kiểm tra Admin vẫn đọc được bản ghi đã ẩn và URL ảnh, còn API công khai trả `404`.
+
+**Kết quả kiểm thử với Cloudinary thật sau khi đồng bộ `main` — 10/12/2026**
+
+- Newman 6.2.2 chạy bộ 18 request trên MongoDB mẫu riêng bằng token lấy từ API đăng nhập Admin. **18/18 kiểm tra đạt**, gồm cả hai trường hợp xóa trả `409`.
+- `POST /api/courts/:id/images` trả `200 OK`. URL HTTPS trong `data.images` khớp với URL đọc lại từ trường `images` trong MongoDB.
+- Truy cập URL đã lưu trả `200 OK` và `Content-Type: image/png`. Ảnh giải mã được ở kích thước 32 × 32 px và khớp với ảnh mẫu trong Collection.
 
 ### Nhóm C: Đặt lịch, Báo giá & Thống kê (`/api/bookings`, `/api/stats`) — *TV3*
 

@@ -1,6 +1,13 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { ArrowRight, CalendarCheck2, Clock3, MapPin, ShieldCheck, Tag } from "lucide-react";
+import CourtPhoto from "@/components/courts/CourtPhoto";
+import HomeAccessNotice from "@/components/home/HomeAccessNotice";
 import HeroQuickSearch from "@/components/home/HeroQuickSearch";
+import { getFacilities } from "@/lib/catalog";
+import { courtsHref } from "@/lib/court-search";
+
+export const revalidate = 300;
 
 const PREVIEW_SLOTS = [
   { time: "16:00", price: "80k", status: "available" as const },
@@ -11,20 +18,14 @@ const PREVIEW_SLOTS = [
   { time: "21:00", price: "80k", status: "available" as const },
 ];
 
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>;
-}) {
-  const { error } = await searchParams;
+export default async function HomePage() {
+  const facilities = await getFacilities().catch(() => null);
+  const featured = (facilities ?? []).filter(({ courtCount }) => courtCount > 0)
+    .sort((left, right) => right.courtCount - left.courtCount).slice(0, 3);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
-      {error === "forbidden" && (
-        <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
-          Bạn không có quyền truy cập khu vực Quản trị (ADMIN). Vui lòng đăng nhập bằng tài khoản Quản trị viên.
-        </div>
-      )}
+      <Suspense fallback={null}><HomeAccessNotice /></Suspense>
 
       {/* Hero Minimalism 2 Cột — Xanh lá tươi sáng chuyển nhạt dần sang Pastel */}
       <section className="boobad-hero-gradient relative overflow-hidden rounded-[2rem] border border-green-200/70 px-6 py-10 shadow-sm dark:border-green-900/60 sm:px-10 sm:py-14 lg:px-14">
@@ -72,7 +73,7 @@ export default async function HomePage({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-green-600 dark:text-green-400">
-                    Lịch trống hôm nay
+                    Minh họa khung giờ
                   </p>
                   <h2 className="mt-1 text-base font-bold text-slate-900 dark:text-white">
                     Thủ Đức Arena · Sân 01 Thảm PVC
@@ -129,46 +130,77 @@ export default async function HomePage({
         </div>
       </section>
 
-      {/* 3 Thẻ giá trị thực tế cho người chơi cầu lông */}
-      <section className="mt-14 grid gap-6 md:grid-cols-3">
-        <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
+      <section aria-labelledby="featured-facilities" className="mt-14">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <h2 id="featured-facilities" className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Cụm sân nổi bật</h2>
+          <Link href="/courts" className="inline-flex items-center gap-1.5 text-sm font-semibold text-green-700 hover:underline dark:text-green-400">
+            Xem tất cả sân <ArrowRight className="size-4" aria-hidden="true" />
+          </Link>
+        </div>
+        {featured.length > 0 ? (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {featured.map((facility) => (
+              <Link
+                key={facility._id}
+                href={courtsHref(new URLSearchParams({ facilityId: facility._id }))}
+                className="group overflow-hidden rounded-2xl border border-green-100 bg-white shadow-xs transition hover:border-green-300 dark:border-green-950 dark:bg-[#0f1c15]"
+              >
+                <div className="relative aspect-[1.8] bg-green-50 dark:bg-green-950">
+                  <CourtPhoto src={facility.coverImage} alt="" sizes="(min-width: 1024px) 400px, (min-width: 640px) 50vw, 100vw" />
+                </div>
+                <div className="p-5">
+                  <h3 className="font-bold text-slate-900 group-hover:text-green-700 dark:text-white dark:group-hover:text-green-300">{facility.name}</h3>
+                  <p className="mt-2 flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="size-4 shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" />
+                      {facility.district}
+                    </span>
+                    <span className="shrink-0 font-semibold text-green-700 dark:text-green-300">{facility.courtCount} sân</span>
+                  </p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-2xl border border-green-100 bg-white p-5 text-sm text-slate-600 dark:border-green-950 dark:bg-[#0f1c15] dark:text-slate-300">
+            {facilities ? "Chưa có cụm sân nào hiển thị." : "Tạm thời chưa thể tải các cụm sân."}
+          </p>
+        )}
+      </section>
+
+      <section aria-labelledby="booking-steps" className="mt-14">
+        <h2 id="booking-steps" className="mb-5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Cách đặt sân</h2>
+        <ol className="grid gap-6 md:grid-cols-3">
+        <li className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 text-green-600 dark:bg-green-950/80 dark:text-green-400">
+            <MapPin className="h-5 w-5" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">Tìm sân</h3>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+            Lọc theo khu vực, mặt sân và mức giá phù hợp.
+          </p>
+        </li>
+
+        <li className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 text-green-600 dark:bg-green-950/80 dark:text-green-400">
             <Clock3 className="h-5 w-5" />
           </div>
-          <h2 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
-            Xem giờ trống theo thời gian thực
-          </h2>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">Chọn khung giờ</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Không cần gọi điện chờ xác nhận. Trạng thái từng khung giờ được cập nhật tức thì và tự
-            động ngăn trùng lịch.
+            Mở chi tiết sân để xem lịch trống và giá theo giờ.
           </p>
-        </div>
+        </li>
 
-        <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 text-green-600 dark:bg-green-950/80 dark:text-green-400">
-            <Tag className="h-5 w-5" />
-          </div>
-          <h2 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
-            Bảng giá rõ ràng, ưu đãi tự động
-          </h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Công khai giá giờ thường và cao điểm (17:00 – 21:00). Tự động áp dụng giảm 10% khi đặt
-            liên tiếp từ 2 giờ.
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
+        <li className="rounded-2xl border border-green-100 bg-white p-6 shadow-xs transition hover:border-green-200 dark:border-green-950 dark:bg-[#0f1c15]">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 text-green-600 dark:bg-green-950/80 dark:text-green-400">
             <CalendarCheck2 className="h-5 w-5" />
           </div>
-          <h2 className="mt-4 text-base font-bold text-slate-900 dark:text-white">
-            Quản lý lịch chơi & sân quen dễ dàng
-          </h2>
+          <h3 className="mt-4 text-base font-bold text-slate-900 dark:text-white">Xác nhận lịch</h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Lưu danh sách sân yêu thích để đặt lại nhanh chóng, theo dõi mã đặt sân và hủy lịch
-            linh hoạt trước 2 giờ.
+            Kiểm tra báo giá, xác nhận đặt sân và xem mã đơn trong Lịch của tôi.
           </p>
-        </div>
+        </li>
+        </ol>
       </section>
     </div>
   );

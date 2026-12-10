@@ -1,0 +1,921 @@
+{
+  "info": {
+    "name": "Booking Badminton · TV2 Cơ sở và Sân",
+    "description": "Kiểm thử tích hợp trên database mẫu của dự án. Chạy tuần tự để lưu ID và URL ảnh giữa các request. Xem README để cấu hình token Admin, seed và Cloudinary.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:5000/api",
+      "type": "string",
+      "description": "URL gốc của backend, có /api và không có dấu / ở cuối."
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string",
+      "description": "Đặt Bearer access token của Admin trong giá trị local hoặc environment."
+    },
+    {
+      "key": "seedFacilitySlug",
+      "value": "cum-san-cau-long-thu-duc-arena",
+      "type": "string"
+    },
+    {
+      "key": "seedCourtSlug",
+      "value": "thu-duc-san-01-tham-pvc",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 · Đọc danh mục công khai",
+      "item": [
+        {
+          "name": "GET /facilities · Lọc cơ sở và đếm sân",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('seedFacilityId');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Thủ Đức Arena có 4 sân\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  const facility = body.data.find(({ slug }) => slug === pm.collectionVariables.get('seedFacilitySlug'));",
+                  "  pm.expect(facility, 'Cơ sở Thủ Đức Arena trong seed').to.be.an('object');",
+                  "  pm.expect(body.data).to.have.lengthOf(1);",
+                  "  pm.expect(facility.district).to.eql('TP. Thủ Đức');",
+                  "  pm.expect(facility.courtCount).to.eql(4);",
+                  "  pm.collectionVariables.set('seedFacilityId', facility._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities?q=Arena&district=TP.%20Th%E1%BB%A7%20%C4%90%E1%BB%A9c",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Arena"
+                },
+                {
+                  "key": "district",
+                  "value": "TP. Thủ Đức"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /facilities/:slug · Xem cơ sở và các sân",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Chi tiết và danh sách sân của cơ sở mẫu\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('seedFacilityId'));",
+                  "  pm.expect(body.data.courts).to.have.lengthOf(4);",
+                  "  pm.expect(body.data.courts.map(({ slug }) => slug)).to.include(pm.collectionVariables.get('seedCourtSlug'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{seedFacilitySlug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{seedFacilitySlug}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /courts · Bộ lọc kết hợp, trang 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Phân trang theo giá và lọc đúng sân\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.pagination).to.eql({ page: 1, limit: 2, total: 3, totalPages: 2 });",
+                  "  pm.expect(body.data.map(({ pricePerHour }) => pricePerHour)).to.eql([95000,80000]);",
+                  "  body.data.forEach((court) => {",
+                  "    pm.expect(court.facilityId._id).to.eql(pm.collectionVariables.get('seedFacilityId'));",
+                  "    pm.expect(court.facilityId.amenities).to.include.members(['Wifi', 'Phòng tắm']);",
+                  "    pm.expect(court.surfaceType).to.eql('THAM_PVC');",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts?q=S%C3%A2n&facilityId={{seedFacilityId}}&district=TP.%20Th%E1%BB%A7%20%C4%90%E1%BB%A9c&surfaceType=THAM_PVC&minPrice=80000&maxPrice=95000&amenities=Wifi&amenities=Ph%C3%B2ng%20t%E1%BA%AFm&sortBy=price&order=desc&limit=2&page=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Sân"
+                },
+                {
+                  "key": "facilityId",
+                  "value": "{{seedFacilityId}}"
+                },
+                {
+                  "key": "district",
+                  "value": "TP. Thủ Đức"
+                },
+                {
+                  "key": "surfaceType",
+                  "value": "THAM_PVC"
+                },
+                {
+                  "key": "minPrice",
+                  "value": "80000"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "95000"
+                },
+                {
+                  "key": "amenities",
+                  "value": "Wifi"
+                },
+                {
+                  "key": "amenities",
+                  "value": "Phòng tắm"
+                },
+                {
+                  "key": "sortBy",
+                  "value": "price"
+                },
+                {
+                  "key": "order",
+                  "value": "desc"
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /courts · Bộ lọc kết hợp, trang 2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Phân trang theo giá và lọc đúng sân\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.pagination).to.eql({ page: 2, limit: 2, total: 3, totalPages: 2 });",
+                  "  pm.expect(body.data.map(({ pricePerHour }) => pricePerHour)).to.eql([80000]);",
+                  "  body.data.forEach((court) => {",
+                  "    pm.expect(court.facilityId._id).to.eql(pm.collectionVariables.get('seedFacilityId'));",
+                  "    pm.expect(court.facilityId.amenities).to.include.members(['Wifi', 'Phòng tắm']);",
+                  "    pm.expect(court.surfaceType).to.eql('THAM_PVC');",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts?q=S%C3%A2n&facilityId={{seedFacilityId}}&district=TP.%20Th%E1%BB%A7%20%C4%90%E1%BB%A9c&surfaceType=THAM_PVC&minPrice=80000&maxPrice=95000&amenities=Wifi&amenities=Ph%C3%B2ng%20t%E1%BA%AFm&sortBy=price&order=desc&limit=2&page=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Sân"
+                },
+                {
+                  "key": "facilityId",
+                  "value": "{{seedFacilityId}}"
+                },
+                {
+                  "key": "district",
+                  "value": "TP. Thủ Đức"
+                },
+                {
+                  "key": "surfaceType",
+                  "value": "THAM_PVC"
+                },
+                {
+                  "key": "minPrice",
+                  "value": "80000"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "95000"
+                },
+                {
+                  "key": "amenities",
+                  "value": "Wifi"
+                },
+                {
+                  "key": "amenities",
+                  "value": "Phòng tắm"
+                },
+                {
+                  "key": "sortBy",
+                  "value": "price"
+                },
+                {
+                  "key": "order",
+                  "value": "desc"
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                },
+                {
+                  "key": "page",
+                  "value": "2"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /courts/:slug · Xem chi tiết sân mẫu",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('seedBookedCourtId');",
+                  "pm.collectionVariables.unset('seedBookingEndsAt');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Sân mẫu kèm thông tin cơ sở\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  const court = body.data;",
+                  "  pm.expect(court.slug).to.eql(pm.collectionVariables.get('seedCourtSlug'));",
+                  "  pm.expect(court._id).to.match(/^[a-f0-9]{24}$/i);",
+                  "  pm.expect(court.facilityId._id).to.eql(pm.collectionVariables.get('seedFacilityId'));",
+                  "  pm.expect(court.pricePerHour).to.eql(80000);",
+                "  if (court.slug !== 'thu-duc-san-01-tham-pvc') return;",
+                "  const hourMs = 60 * 60 * 1000;",
+                "  const localTomorrow = new Date(Date.parse(court.createdAt) + (7 + 24) * hourMs).toISOString().slice(0, 10);",
+                  "  pm.collectionVariables.set('seedBookedCourtId', court._id);",
+                  "  pm.collectionVariables.set('seedBookingEndsAt', String(Date.parse(localTomorrow + 'T19:00:00+07:00')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{seedCourtSlug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{seedCourtSlug}}"
+              ]
+            },
+            "description": "Lưu ID sân mẫu mà seed tạo đơn CONFIRMED đến 19:00 ngày kế tiếp theo giờ Việt Nam."
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 · Quản trị, upload và kiểm tra xóa",
+      "auth": {
+        "type": "bearer",
+        "bearer": [
+          {
+            "key": "token",
+            "value": "{{adminToken}}",
+            "type": "string"
+          }
+        ]
+      },
+      "item": [
+        {
+          "name": "POST /facilities · Tạo cơ sở",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "['testFacilityId', 'testFacilitySlug', 'testCourtId', 'testCourtSlug', 'uploadedImageUrl'].forEach((key) => pm.collectionVariables.unset(key));",
+                  "pm.collectionVariables.set('runId', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 · Cơ sở mới hiển thị và có ID\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.match(/^[a-f0-9]{24}$/i);",
+                  "  pm.expect(body.data.slug).to.eql(pm.variables.replaceIn('postman-facility-{{runId}}'));",
+                  "  pm.expect(body.data.isActive).to.eql(true);",
+                  "  pm.collectionVariables.set('testFacilityId', body.data._id);",
+                  "  pm.collectionVariables.set('testFacilitySlug', body.data.slug);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Facility {{runId}}\",\n  \"slug\": \"postman-facility-{{runId}}\",\n  \"district\": \"Quận 7\",\n  \"address\": \"Địa chỉ kiểm thử Postman\",\n  \"openTime\": \"06:00\",\n  \"closeTime\": \"22:00\",\n  \"amenities\": [\n    \"Wifi\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "PUT /facilities/:id · Sửa cơ sở",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Địa chỉ, tiện ích được lưu và slug giữ nguyên\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.address).to.eql('Địa chỉ đã cập nhật qua Postman');",
+                  "  pm.expect(body.data.amenities).to.eql(['Wifi', 'Cho thuê vợt']);",
+                  "  pm.expect(body.data.slug).to.eql(pm.collectionVariables.get('testFacilitySlug'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{testFacilityId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{testFacilityId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"address\": \"Địa chỉ đã cập nhật qua Postman\",\n  \"amenities\": [\n    \"Wifi\",\n    \"Cho thuê vợt\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "POST /courts · Tạo sân trực thuộc cơ sở vừa tạo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 · Sân mới liên kết đúng cơ sở\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.match(/^[a-f0-9]{24}$/i);",
+                  "  pm.expect(body.data.facilityId).to.eql(pm.collectionVariables.get('testFacilityId'));",
+                  "  pm.expect(body.data.slug).to.eql(pm.variables.replaceIn('postman-court-{{runId}}'));",
+                  "  pm.expect(body.data.isActive).to.eql(true);",
+                  "  pm.collectionVariables.set('testCourtId', body.data._id);",
+                  "  pm.collectionVariables.set('testCourtSlug', body.data.slug);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Court {{runId}}\",\n  \"slug\": \"postman-court-{{runId}}\",\n  \"facilityId\": \"{{testFacilityId}}\",\n  \"surfaceType\": \"THAM_PVC\",\n  \"pricePerHour\": 85000,\n  \"peakPricePerHour\": 120000,\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "PUT /courts/:id · Sửa giá và chuyển bảo trì",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Giá mới và trạng thái bảo trì được lưu\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data.pricePerHour).to.eql(95000);",
+                  "  pm.expect(body.data.peakPricePerHour).to.eql(120000);",
+                  "  pm.expect(body.data.status).to.eql('MAINTENANCE');",
+                  "  pm.expect(body.data.isActive).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{testCourtId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{testCourtId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pricePerHour\": 95000,\n  \"status\": \"MAINTENANCE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "DELETE /facilities/:id · 409 khi còn sân chưa ẩn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 · Cơ sở vẫn còn sân chưa ẩn\", () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.message).to.eql('Cơ sở vẫn còn sân chưa ẩn');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{testFacilityId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{testFacilityId}}"
+              ]
+            },
+            "description": "Chạy trước khi ẩn sân thử nghiệm. Sân đang bảo trì vẫn chặn thao tác."
+          }
+        },
+        {
+          "name": "DELETE /courts/:id · 409 khi sân còn đơn đặt",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const bookedCourtId = pm.collectionVariables.get('seedBookedCourtId');",
+                  "const bookingEndsAt = Number(pm.collectionVariables.get('seedBookingEndsAt'));",
+                  "const bookingStillCurrent = bookingEndsAt > Date.now();",
+                  "pm.variables.set('bookedCourtTarget', bookingStillCurrent && bookedCourtId ? bookedCourtId : 'seed-booking-required');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 · Sân còn đơn đang chơi hoặc sắp tới\", () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.message).to.eql('Sân còn đơn đang chơi hoặc sắp tới');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{bookedCourtTarget}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{bookedCourtTarget}}"
+              ]
+            },
+            "description": "Chỉ sử dụng sân mẫu vừa đọc theo slug mặc định. Khi ca đặt trong seed đã hết giờ, chạy lại seed trên database mẫu và đọc lại sân trước khi thử."
+          }
+        },
+        {
+          "name": "POST /courts/:id/images · Upload ảnh sân",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Phản hồi chứa URL HTTPS của ảnh đã tải\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('testCourtId'));",
+                  "  pm.expect(body.data.images).to.be.an('array').that.is.not.empty;",
+                  "  const lastImage = body.data.images[body.data.images.length - 1];",
+                  "  pm.expect(lastImage).to.match(/^https:\\/\\//);",
+                  "  pm.collectionVariables.set('uploadedImageUrl', lastImage);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{testCourtId}}/images",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{testCourtId}}",
+                "images"
+              ]
+            },
+            "description": "Đính kèm ảnh mẫu local. Chạy từ thư mục gốc repo hoặc chọn lại file trong Body của Postman Desktop.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "images",
+                  "type": "file",
+                  "src": "postman/fixtures/court.png"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "DELETE /courts/:id · Ẩn sân thử nghiệm",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Sân chuyển sang đã ẩn\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('testCourtId'));",
+                  "  pm.expect(body.data.isActive).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{testCourtId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{testCourtId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "DELETE /facilities/:id · Ẩn cơ sở thử nghiệm",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Cơ sở chuyển sang đã ẩn sau khi ẩn sân\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('testFacilityId'));",
+                  "  pm.expect(body.data.isActive).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{testFacilityId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{testFacilityId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /facilities/:slug · Admin đọc cơ sở đã ẩn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Dữ liệu cơ sở và sân đã ẩn vẫn được giữ\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('testFacilityId'));",
+                  "  pm.expect(body.data.isActive).to.eql(false);",
+                  "  pm.expect(body.data.courts).to.have.lengthOf(1);",
+                  "  pm.expect(body.data.courts[0]._id).to.eql(pm.collectionVariables.get('testCourtId'));",
+                  "  pm.expect(body.data.courts[0].isActive).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{testFacilitySlug}}?includeInactive=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{testFacilitySlug}}"
+              ],
+              "query": [
+                {
+                  "key": "includeInactive",
+                  "value": "true"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /courts/:slug · Admin đọc sân đã ẩn và ảnh đã lưu",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 · Sân đã ẩn vẫn giữ URL ảnh vừa tải\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.data._id).to.eql(pm.collectionVariables.get('testCourtId'));",
+                  "  pm.expect(body.data.isActive).to.eql(false);",
+                  "  const url = pm.collectionVariables.get('uploadedImageUrl');",
+                  "  pm.expect(url, 'URL từ bước upload').to.be.a('string').and.not.empty;",
+                  "  pm.expect(body.data.images).to.include(url);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{testCourtSlug}}?includeInactive=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{testCourtSlug}}"
+              ],
+              "query": [
+                {
+                  "key": "includeInactive",
+                  "value": "true"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /courts/:slug · Public không thấy sân đã ẩn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 · Sân đã ẩn khỏi API công khai\", () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.message).to.eql('Không tìm thấy sân');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/courts/{{testCourtSlug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "courts",
+                "{{testCourtSlug}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /facilities/:slug · Public không thấy cơ sở đã ẩn",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 · Cơ sở đã ẩn khỏi API công khai\", () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.message).to.eql('Không tìm thấy cơ sở');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/facilities/{{testFacilitySlug}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "facilities",
+                "{{testFacilitySlug}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
