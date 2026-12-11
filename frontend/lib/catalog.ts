@@ -28,6 +28,20 @@ export async function getCourts(query: URLSearchParams) {
   return { ...result, data: result.data.map((court) => ({ ...court, images: court.images ?? [] })) };
 }
 
+export async function getPublicCourtSlugs() {
+  const slugs = new Set<string>();
+  let page = 1;
+  let totalPages: number;
+  do {
+    const result = await getCourts(new URLSearchParams({ page: String(page), limit: "50" }));
+    if (!result) throw new Error("Catalog API rejected the sitemap query");
+    for (const { slug } of result.data) slugs.add(slug);
+    totalPages = result.pagination.totalPages;
+    page += 1;
+  } while (page <= totalPages);
+  return [...slugs];
+}
+
 export async function getCourt(slug: string) {
   const response = await fetch(apiBase + "/courts/" + encodeURIComponent(slug), {
     next: { revalidate: 300 },
