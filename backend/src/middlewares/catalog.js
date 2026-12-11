@@ -16,10 +16,16 @@ const allowInactiveCatalog = (req, res, next) => {
     });
   }
 
-  return authenticate(req, res, () => requireAdmin(req, res, () => {
-    res.locals.includeInactive = true;
-    return next();
-  }));
+  return authenticate(req, res, (error) => {
+    if (error) return next(error);
+
+    return requireAdmin(req, res, (authorizationError) => {
+      if (authorizationError) return next(authorizationError);
+
+      res.locals.includeInactive = true;
+      return next();
+    });
+  });
 };
 
 const validateCatalogId = (req, res, next) => {

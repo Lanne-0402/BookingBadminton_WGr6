@@ -66,7 +66,8 @@ cd BookingBadminton_WGr6
 ```
 
 - Tạo `backend/.env` từ `backend/.env.example` và điền `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, thông tin Cloudinary.
-- Frontend mặc định gọi `http://localhost:5000/api`. Nếu backend chạy ở địa chỉ khác, đặt `NEXT_PUBLIC_API_URL` trong `frontend/.env.local`. Đặt `SITE_URL` thành địa chỉ frontend công khai trước khi build để sinh URL canonical và chia sẻ đúng domain.
+- Tạo `frontend/.env.local` từ `frontend/.env.example`. Đặt `JWT_ACCESS_SECRET` trùng với giá trị trong `backend/.env` để `frontend/proxy.ts` xác thực chữ ký JWT. Giữ biến này ở phía server.
+- Frontend mặc định gọi `http://localhost:5000/api`. Đổi `NEXT_PUBLIC_API_URL` nếu backend chạy ở địa chỉ khác. Đặt `NEXT_PUBLIC_SITE_URL` thành URL công khai của frontend trước khi build để tạo canonical và URL chia sẻ đúng domain. Nếu có `SITE_URL`, giá trị này được ưu tiên.
 
 ### Bước 2: Chạy Backend
 ```bash
