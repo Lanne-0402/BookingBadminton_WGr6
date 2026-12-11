@@ -10,6 +10,7 @@ const {
 const { receiveCourtImages } = require("../middlewares/upload");
 const { handleValidation } = require("../middlewares/validate");
 const Court = require("../models/Court");
+const { maxCatalogSearchLength } = require("../utils/search");
 
 const maxLimit = 50;
 const maxPage = Math.floor(Number.MAX_SAFE_INTEGER / maxLimit);
@@ -63,8 +64,8 @@ const fields = {
  *       - $ref: '#/components/parameters/IncludeInactive'
  *       - in: query
  *         name: q
- *         description: Tìm theo một phần tên sân, không phân biệt hoa thường
- *         schema: { type: string }
+ *         description: Tìm theo một phần tên sân, không phân biệt hoa thường hoặc dấu tiếng Việt
+ *         schema: { type: string, maxLength: 200 }
  *       - in: query
  *         name: facilityId
  *         schema: { type: string, pattern: '^[0-9a-fA-F]{24}$' }
@@ -132,7 +133,8 @@ const fields = {
  */
 router.get(
   "/",
-  query("q").optional().isString().bail().trim(),
+  query("q").optional().isString().bail().trim().isLength({ max: maxCatalogSearchLength })
+    .withMessage(`Từ khóa tìm kiếm tối đa ${maxCatalogSearchLength} ký tự`),
   query("facilityId").optional().isString().bail().isMongoId().withMessage("ID cơ sở không hợp lệ"),
   query("facility").optional().isString().bail().isMongoId().withMessage("ID cơ sở không hợp lệ").bail()
     .custom((value, { req }) => req.query.facilityId === undefined
