@@ -385,7 +385,7 @@ export interface BookingWidgetProps {
    - `JWT_ACCESS_SECRET=<trùng chính xác với JWT_ACCESS_SECRET trên Railway>` (để `proxy.ts` xác thực chữ ký JWT bằng `jose`)
 4. Nhấn **Deploy** — mỗi lần merge vào `main`, Vercel và Railway tự động triển khai bản mới.
 
-### 9.4. Đường Dẫn Live Demo *(cập nhật sau khi hoàn tất deploy)*
-- **Frontend (Vercel)**: *(cập nhật sau khi deploy)*
-- **Backend API (Railway)**: *(cập nhật sau khi deploy)*
-- **Swagger API Docs**: *(cập nhật sau khi deploy)* `/api-docs`
+### 9.4. Đường Dẫn Live Demo
+- **Frontend (Vercel)**: https://boobad.vercel.app
+- **Backend API (Railway)**: https://bookingbadmintonwgr6-production.up.railway.app (Health Check: https://bookingbadmintonwgr6-production.up.railway.app/api/health)
+- **Swagger API Docs**: https://bookingbadmintonwgr6-production.up.railway.app/api-docs
