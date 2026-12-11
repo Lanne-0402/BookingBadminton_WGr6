@@ -6,10 +6,11 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { changedCatalogFields, saveFacility, type FacilityInput } from "@/lib/admin-catalog";
 import type { Facility } from "@/types";
-import { CatalogDialog, CatalogError, CatalogField, catalogInput, catalogSuccess, primaryButton, secondaryButton } from "./CatalogControls";
+import { CatalogDialog, CatalogError, CatalogField, catalogInput, catalogSuccess, primaryButton, secondaryButton, useCatalogFormErrors } from "./CatalogControls";
 
 const openingHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0") + ":00");
 const closingHours = [...openingHours.slice(1), "24:00"];
+const facilityFields = ["name", "district", "slug", "address", "openTime", "closeTime", "amenities", "description", "coverImage"] as const;
 
 export default function FacilityEditor({ facility, refresh, onClose }: {
   facility?: Facility;
@@ -36,7 +37,7 @@ export default function FacilityEditor({ facility, refresh, onClose }: {
   );
   type Values = z.infer<typeof schema>;
 
-  const { register, handleSubmit, formState: { errors, dirtyFields } } = useForm<Values>({
+  const { register, handleSubmit, setError, formState: { errors, dirtyFields } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
       name: facility?.name ?? "",
@@ -59,6 +60,7 @@ export default function FacilityEditor({ facility, refresh, onClose }: {
       onClose();
     },
   });
+  const showErrorSummary = useCatalogFormErrors(save.error, facilityFields, setError);
 
   const submit = handleSubmit(({ slug, amenities, ...fields }) => {
     const input: FacilityInput = {
@@ -74,7 +76,7 @@ export default function FacilityEditor({ facility, refresh, onClose }: {
   return (
     <CatalogDialog title={facility ? "Sửa cơ sở" : "Thêm cơ sở"} onClose={onClose} busy={save.isPending}>
       <form noValidate onSubmit={submit} className="space-y-4">
-        {save.error && <CatalogError error={save.error} />}
+        {showErrorSummary && <CatalogError error={save.error} />}
         <fieldset disabled={save.isPending} className="grid min-w-0 gap-4 sm:grid-cols-2">
           <CatalogField id="facility-name" label="Tên cơ sở" error={errors.name?.message} className="sm:col-span-2">
             <input id="facility-name" className={catalogInput} {...register("name")} aria-invalid={!!errors.name} aria-describedby={errors.name ? "facility-name-help" : undefined} aria-required="true" />
@@ -88,8 +90,8 @@ export default function FacilityEditor({ facility, refresh, onClose }: {
           <CatalogField id="facility-address" label="Địa chỉ" error={errors.address?.message} className="sm:col-span-2">
             <input id="facility-address" className={catalogInput} {...register("address")} aria-invalid={!!errors.address} aria-describedby={errors.address ? "facility-address-help" : undefined} aria-required="true" />
           </CatalogField>
-          <CatalogField id="facility-open" label="Giờ mở cửa">
-            <select id="facility-open" className={catalogInput} {...register("openTime")}>
+          <CatalogField id="facility-open" label="Giờ mở cửa" error={errors.openTime?.message}>
+            <select id="facility-open" className={catalogInput} {...register("openTime")} aria-invalid={!!errors.openTime} aria-describedby={errors.openTime ? "facility-open-help" : undefined}>
               {facility && !openingHours.includes(facility.openTime) && <option>{facility.openTime}</option>}
               {openingHours.map((hour) => <option key={hour}>{hour}</option>)}
             </select>
@@ -100,14 +102,14 @@ export default function FacilityEditor({ facility, refresh, onClose }: {
               {closingHours.map((hour) => <option key={hour}>{hour}</option>)}
             </select>
           </CatalogField>
-          <CatalogField id="facility-amenities" label="Tiện ích" hint="Mỗi dòng một tiện ích.">
-            <textarea id="facility-amenities" rows={3} className={catalogInput} {...register("amenities")} aria-describedby="facility-amenities-help" />
+          <CatalogField id="facility-amenities" label="Tiện ích" error={errors.amenities?.message} hint="Mỗi dòng một tiện ích.">
+            <textarea id="facility-amenities" rows={3} className={catalogInput} {...register("amenities")} aria-invalid={!!errors.amenities} aria-describedby="facility-amenities-help" />
           </CatalogField>
-          <CatalogField id="facility-description" label="Mô tả">
-            <textarea id="facility-description" rows={3} className={catalogInput} {...register("description")} />
+          <CatalogField id="facility-description" label="Mô tả" error={errors.description?.message}>
+            <textarea id="facility-description" rows={3} className={catalogInput} {...register("description")} aria-invalid={!!errors.description} aria-describedby={errors.description ? "facility-description-help" : undefined} />
           </CatalogField>
-          <CatalogField id="facility-cover" label="URL ảnh bìa" className="sm:col-span-2">
-            <input id="facility-cover" type="url" className={catalogInput} {...register("coverImage")} placeholder="https://…" />
+          <CatalogField id="facility-cover" label="URL ảnh bìa" error={errors.coverImage?.message} className="sm:col-span-2">
+            <input id="facility-cover" type="url" className={catalogInput} {...register("coverImage")} placeholder="https://…" aria-invalid={!!errors.coverImage} aria-describedby={errors.coverImage ? "facility-cover-help" : undefined} />
           </CatalogField>
         </fieldset>
         <div className="flex flex-wrap justify-end gap-2">

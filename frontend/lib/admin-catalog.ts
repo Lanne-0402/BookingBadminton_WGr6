@@ -62,14 +62,22 @@ export async function uploadCourtImages(courtId: string, files: File[]) {
   return data.data;
 }
 
+type CatalogApiError = { message?: string; errors?: { field: string; message: string }[] };
+
+export function catalogValidationIssues(error: unknown) {
+  if (!isAxiosError<CatalogApiError>(error) || error.response?.status !== 422) return [];
+  const issues = error.response.data?.errors;
+  return Array.isArray(issues) ? issues : [];
+}
+
 export function describeCatalogError(error: unknown) {
-  if (!isAxiosError<{ message?: string; errors?: { field: string; message: string }[] }>(error)) {
+  if (!isAxiosError<CatalogApiError>(error)) {
     return { message: "Thao tác chưa thành công. Vui lòng thử lại.", conflict: false };
   }
   const status = error.response?.status;
   const body = error.response?.data;
-  const fieldMessages = body?.errors?.map(({ message }) => message).filter(Boolean);
-  const message = fieldMessages?.length
+  const fieldMessages = Array.isArray(body?.errors) ? body.errors.map(({ message }) => message).filter(Boolean) : [];
+  const message = fieldMessages.length
     ? [...new Set(fieldMessages)].join(". ")
     : body?.message;
   return {

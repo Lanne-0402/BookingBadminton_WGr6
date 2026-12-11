@@ -129,6 +129,8 @@ async function start() {
     });
   });
 
+  // Use a fresh URL for server-side fetches each time the fixture database is recreated.
+  wrapper.use("/__playwright/:runId", app);
   wrapper.use(app);
 
   const server = wrapper.listen(PORT, () => {
