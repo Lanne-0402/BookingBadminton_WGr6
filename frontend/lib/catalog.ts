@@ -43,6 +43,8 @@ export async function getCourt(slug: string) {
 
 export function siteUrl(path: string) {
   const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
-  const origin = process.env.SITE_URL || (vercelHost ? "https://" + vercelHost : "http://localhost:3000");
+  const origin = process.env.SITE_URL
+    || process.env.NEXT_PUBLIC_SITE_URL
+    || (vercelHost ? "https://" + vercelHost : "http://localhost:3000");
   return new URL(path, origin);
 }
