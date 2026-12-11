@@ -190,9 +190,9 @@ export function getCourtSlotsStreamUrl(courtId: string, date: string): string {
 export function getVietQrConfig() {
   return {
     bank: (process.env.NEXT_PUBLIC_VIETQR_BANK || "MB").trim(),
-    account: (process.env.NEXT_PUBLIC_VIETQR_ACCOUNT || "0901234567").trim(),
+    account: (process.env.NEXT_PUBLIC_VIETQR_ACCOUNT || "7939040905").trim(),
     accountName: (
-      process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME || "BOOBAD SPORT GROUP 6"
+      process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME || "LAM QUOC TOAN"
     ).trim(),
   };
 }
