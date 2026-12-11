@@ -2,10 +2,11 @@ const request = require("supertest");
 const app = require("../src/app");
 const { clearTestDB, connectTestDB, disconnectTestDB, seedCourtFixture } = require("./setup");
 
+beforeAll(connectTestDB);
+afterEach(clearTestDB);
+afterAll(disconnectTestDB);
+
 describe("Court catalog query validation on Express 5", () => {
-  beforeAll(connectTestDB);
-  afterEach(clearTestDB);
-  afterAll(disconnectTestDB);
 
   it("passes normalized filters and numeric pagination to the catalog query", async () => {
     const { court, facility } = await seedCourtFixture({ court: { pricePerHour: 80000 } });
@@ -37,5 +38,45 @@ describe("Court catalog query validation on Express 5", () => {
     const response = await request(app).get("/api/courts?minPrice=90000&maxPrice=80000");
     expect(response.status).toBe(422);
     expect(response.body.errors).toEqual([expect.objectContaining({ field: "maxPrice" })]);
+  });
+});
+
+describe("Facility administration", () => {
+  it("creates, reads, edits and hides a facility through the Admin API", async () => {
+    const { adminToken } = await seedCourtFixture();
+    const api = request(app);
+    const auth = { Authorization: "Bearer " + adminToken };
+
+    const created = await api.post("/api/facilities").set(auth).send({
+      name: "Riverside Arena",
+      district: "Quận 7",
+      address: "22 Riverside",
+      amenities: ["Wifi"],
+    }).expect(201);
+    const { _id, slug } = created.body.data;
+    expect(slug).toBe("riverside-arena");
+
+    const detailUrl = "/api/facilities/" + slug;
+    const writeUrl = "/api/facilities/" + _id;
+    const detail = await api.get(detailUrl).expect(200);
+    expect(detail.body.data).toMatchObject({ _id, address: "22 Riverside", courts: [] });
+
+    const updated = await api.put(writeUrl).set(auth).send({
+      name: "Riverside Badminton",
+      amenities: ["Wifi", "Giữ xe"],
+      closeTime: "22:00",
+    }).expect(200);
+    expect(updated.body.data).toMatchObject({
+      _id,
+      slug,
+      name: "Riverside Badminton",
+      address: "22 Riverside",
+      amenities: ["Wifi", "Giữ xe"],
+      closeTime: "22:00",
+    });
+
+    const hidden = await api.delete(writeUrl).set(auth).expect(200);
+    expect(hidden.body.data).toMatchObject({ _id, isActive: false });
+    await api.get(detailUrl).expect(404);
   });
 });
