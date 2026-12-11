@@ -1,5 +1,7 @@
 const request = require("supertest");
 const app = require("../src/app");
+const Booking = require("../src/models/Booking");
+const { addDaysVN, getTodayDateVN } = require("../src/utils/timeHelper");
 const { clearTestDB, connectTestDB, disconnectTestDB, seedCourtFixture } = require("./setup");
 
 beforeAll(connectTestDB);
@@ -137,4 +139,42 @@ describe("Facility deletion conflict", () => {
       expect.objectContaining({ _id: String(court._id), status: "MAINTENANCE", isActive: true }),
     ]);
   });
+});
+
+describe("Court deletion conflict", () => {
+  it.each(["PENDING", "CONFIRMED", "CANCELLED"])(
+    "applies the deletion rule for a %s booking tomorrow",
+    async (status) => {
+      const { court, facility, user, adminToken } = await seedCourtFixture();
+      const booking = await Booking.create({
+        userId: user._id,
+        courtId: court._id,
+        facilityId: facility._id,
+        customerName: user.name,
+        customerPhone: user.phone,
+        date: addDaysVN(getTodayDateVN(), 1),
+        startTime: "09:00",
+        endTime: "10:00",
+        durationHours: 1,
+        courtPrice: court.pricePerHour,
+        totalPrice: court.pricePerHour,
+        status,
+      });
+      const blocked = status !== "CANCELLED";
+      const api = request(app);
+      const result = await api.delete("/api/courts/" + court._id)
+        .set("Authorization", "Bearer " + adminToken).expect(blocked ? 409 : 200);
+
+      if (blocked) {
+        expect(result.body).toMatchObject({
+          success: false,
+          message: "Sân còn đơn đang chơi hoặc sắp tới",
+        });
+      } else {
+        expect(result.body.data.isActive).toBe(false);
+      }
+      await api.get("/api/courts/" + court.slug).expect(blocked ? 200 : 404);
+      expect(await Booking.exists({ _id: booking._id })).not.toBeNull();
+    }
+  );
 });
