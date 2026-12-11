@@ -187,8 +187,19 @@ export function getCourtSlotsStreamUrl(courtId: string, date: string): string {
   return `${base}/courts/${encodeURIComponent(courtId)}/slots/stream?date=${encodeURIComponent(date)}`;
 }
 
+export function getVietQrConfig() {
+  return {
+    bank: (process.env.NEXT_PUBLIC_VIETQR_BANK || "MB").trim(),
+    account: (process.env.NEXT_PUBLIC_VIETQR_ACCOUNT || "0901234567").trim(),
+    accountName: (
+      process.env.NEXT_PUBLIC_VIETQR_ACCOUNT_NAME || "BOOBAD SPORT GROUP 6"
+    ).trim(),
+  };
+}
+
 export function buildVietQrImageUrl(amount: number, bookingCode: string): string {
+  const { bank, account, accountName } = getVietQrConfig();
   const addInfo = encodeURIComponent(`BOOBAD ${bookingCode}`);
-  const accountName = encodeURIComponent("BOOBAD SPORT GROUP 6");
-  return `https://img.vietqr.io/image/MB-0901234567-compact2.png?amount=${Math.max(0, Math.round(amount))}&addInfo=${addInfo}&accountName=${accountName}`;
+  const encodedName = encodeURIComponent(accountName);
+  return `https://img.vietqr.io/image/${encodeURIComponent(bank)}-${encodeURIComponent(account)}-compact2.png?amount=${Math.max(0, Math.round(amount))}&addInfo=${addInfo}&accountName=${encodedName}`;
 }

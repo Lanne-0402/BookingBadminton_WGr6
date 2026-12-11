@@ -15,9 +15,8 @@ const getRedisClient = () => {
 
   if (!client) {
     client = new Redis(url, {
-      enableOfflineQueue: false,
+      connectTimeout: 10000,
       maxRetriesPerRequest: 1,
-      connectTimeout: 2000,
     });
     client.on("error", (err) => {
       logEvent("warn", "redis.error", { error: err.message });
