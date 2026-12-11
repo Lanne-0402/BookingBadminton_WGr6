@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { ACCESS_TOKEN_COOKIE } from "../lib/authCookie";
 
 const API_BASE = "http://localhost:5055/api";
 
@@ -34,7 +35,9 @@ async function fetchSeedTokens(page: Page): Promise<SeedTokensResponse["data"]> 
   return body.data;
 }
 
-async function injectAuth(page: Page, session: SeedSession) {
+async function injectAuth(page: Page, session: SeedSession, baseURL: string | undefined) {
+  if (!baseURL) throw new Error("An application URL is required for the booking tests");
+  await page.context().addCookies([{ name: ACCESS_TOKEN_COOKIE, value: session.accessToken, url: baseURL }]);
   await page.addInitScript((s: SeedSession) => {
     window.localStorage.setItem("accessToken", s.accessToken);
     window.localStorage.setItem(
@@ -46,16 +49,22 @@ async function injectAuth(page: Page, session: SeedSession) {
 
 test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", () => {
   test("Flow 1: User holds 2 peak slots for 5m, creates booking, and pays via VietQR Server Action", async ({
-    page,
+    page, baseURL,
   }) => {
     const tokens = await fetchSeedTokens(page);
-    await injectAuth(page, tokens.user);
+    await injectAuth(page, tokens.user, baseURL);
 
     const targetDate = futureVnDate(4);
-    await page.goto("/courts/san-1-e2e");
+    await Promise.all([
+      page.waitForResponse((response) => response.url().includes("/slots?date=") && response.ok()),
+      page.goto("/courts/san-1-e2e"),
+    ]);
 
     const dateInput = page.getByTestId("booking-date-input");
-    await dateInput.fill(targetDate);
+    await Promise.all([
+      page.waitForResponse((response) => response.url().includes(`/slots?date=${targetDate}`) && response.ok()),
+      dateInput.fill(targetDate),
+    ]);
 
     await page.getByTestId("slot-btn-17:00").click();
     await page.getByTestId("slot-btn-18:00").click();
@@ -79,7 +88,7 @@ test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", ()
   });
 
   test("Flow 2: User cancels an upcoming booking via Server Action with Optimistic Update", async ({
-    page,
+    page, baseURL,
   }) => {
     const tokens = await fetchSeedTokens(page);
     const targetDate = futureVnDate(5);
@@ -97,7 +106,7 @@ test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", ()
     });
     expect(created.status()).toBe(201);
 
-    await injectAuth(page, tokens.user);
+    await injectAuth(page, tokens.user, baseURL);
     await page.goto("/my-bookings");
 
     const firstCard = page.getByTestId("my-booking-card").first();
@@ -110,7 +119,7 @@ test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", ()
   });
 
   test("Flow 3: Admin approves & completes booking via Server Action and sees live Recharts stats", async ({
-    page,
+    page, baseURL,
   }) => {
     const tokens = await fetchSeedTokens(page);
     const targetDate = futureVnDate(6);
@@ -129,7 +138,7 @@ test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", ()
     expect(created.status()).toBe(201);
     const { data: booking } = (await created.json()) as { data: { bookingCode: string } };
 
-    await injectAuth(page, tokens.admin);
+    await injectAuth(page, tokens.admin, baseURL);
     await page.goto("/admin/bookings");
 
     await page.getByTestId("admin-search-input").fill(booking.bookingCode);
