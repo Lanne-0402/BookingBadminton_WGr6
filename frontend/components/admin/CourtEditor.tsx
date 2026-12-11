@@ -7,7 +7,9 @@ import { z } from "zod";
 import { changedCatalogFields, saveCourt, type CourtInput } from "@/lib/admin-catalog";
 import type { CatalogCourt, FacilitySummary } from "@/lib/catalog";
 import { surfaceLabels } from "@/lib/court-search";
-import { CatalogDialog, CatalogError, CatalogField, catalogInput, catalogSuccess, primaryButton, secondaryButton } from "./CatalogControls";
+import { CatalogDialog, CatalogError, CatalogField, catalogInput, catalogSuccess, primaryButton, secondaryButton, useCatalogFormErrors } from "./CatalogControls";
+
+const courtFields = ["name", "slug", "facilityId", "surfaceType", "status", "pricePerHour", "peakPricePerHour", "description"] as const;
 
 export default function CourtEditor({ court, facilities, refresh, onClose }: {
   court?: CatalogCourt;
@@ -31,7 +33,7 @@ export default function CourtEditor({ court, facilities, refresh, onClose }: {
   type Values = z.infer<typeof schema>;
   const choices = facilities.filter(({ _id, isActive }) => isActive || _id === court?.facilityId._id);
 
-  const { register, handleSubmit, formState: { errors, dirtyFields } } = useForm<Values>({
+  const { register, handleSubmit, setError, formState: { errors, dirtyFields } } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
       name: court?.name ?? "",
@@ -53,6 +55,7 @@ export default function CourtEditor({ court, facilities, refresh, onClose }: {
       onClose();
     },
   });
+  const showErrorSummary = useCatalogFormErrors(save.error, courtFields, setError);
 
   const submit = handleSubmit(({ slug, ...fields }) => {
     const input: CourtInput = {
@@ -67,7 +70,7 @@ export default function CourtEditor({ court, facilities, refresh, onClose }: {
   return (
     <CatalogDialog title={court ? "Sửa sân" : "Thêm sân"} onClose={onClose} busy={save.isPending}>
       <form noValidate onSubmit={submit} className="space-y-4">
-        {save.error && <CatalogError error={save.error} />}
+        {showErrorSummary && <CatalogError error={save.error} />}
         <fieldset disabled={save.isPending} className="grid min-w-0 gap-4 sm:grid-cols-2">
           <CatalogField id="court-name" label="Tên sân" error={errors.name?.message}>
             <input id="court-name" className={catalogInput} {...register("name")} aria-invalid={!!errors.name} aria-describedby={errors.name ? "court-name-help" : undefined} aria-required="true" />
@@ -81,13 +84,13 @@ export default function CourtEditor({ court, facilities, refresh, onClose }: {
               {choices.map(({ _id, name, isActive }) => <option key={_id} value={_id}>{name}{!isActive && " (đã ẩn)"}</option>)}
             </select>
           </CatalogField>
-          <CatalogField id="court-surface" label="Mặt sân">
-            <select id="court-surface" className={catalogInput} {...register("surfaceType")}>
+          <CatalogField id="court-surface" label="Mặt sân" error={errors.surfaceType?.message}>
+            <select id="court-surface" className={catalogInput} {...register("surfaceType")} aria-invalid={!!errors.surfaceType} aria-describedby={errors.surfaceType ? "court-surface-help" : undefined}>
               {Object.entries(surfaceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </CatalogField>
-          <CatalogField id="court-status" label="Trạng thái sân">
-            <select id="court-status" className={catalogInput} {...register("status")}>
+          <CatalogField id="court-status" label="Trạng thái sân" error={errors.status?.message}>
+            <select id="court-status" className={catalogInput} {...register("status")} aria-invalid={!!errors.status} aria-describedby={errors.status ? "court-status-help" : undefined}>
               <option value="ACTIVE">Hoạt động</option>
               <option value="MAINTENANCE">Bảo trì</option>
             </select>
@@ -98,8 +101,8 @@ export default function CourtEditor({ court, facilities, refresh, onClose }: {
           <CatalogField id="court-peak" label="Giá cao điểm (₫)" error={errors.peakPricePerHour?.message}>
             <input id="court-peak" type="number" min={10000} step="any" className={catalogInput} {...register("peakPricePerHour", { valueAsNumber: true })} aria-invalid={!!errors.peakPricePerHour} aria-describedby={errors.peakPricePerHour ? "court-peak-help" : undefined} aria-required="true" />
           </CatalogField>
-          <CatalogField id="court-description" label="Mô tả" className="sm:col-span-2">
-            <textarea id="court-description" rows={3} className={catalogInput} {...register("description")} />
+          <CatalogField id="court-description" label="Mô tả" error={errors.description?.message} className="sm:col-span-2">
+            <textarea id="court-description" rows={3} className={catalogInput} {...register("description")} aria-invalid={!!errors.description} aria-describedby={errors.description ? "court-description-help" : undefined} />
           </CatalogField>
         </fieldset>
         <div className="flex flex-wrap justify-end gap-2">

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { defineConfig } from "@playwright/test";
 
 const BACKEND_PORT = 5055;
@@ -37,6 +38,8 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         NEXT_PUBLIC_API_URL: `http://localhost:${BACKEND_PORT}/api`,
+        INTERNAL_API_URL: `http://localhost:${BACKEND_PORT}/__playwright/${randomUUID()}/api`,
+        SITE_URL: `http://localhost:${FRONTEND_PORT}`,
         JWT_ACCESS_SECRET: "tv3-e2e-access-secret",
       },
     },

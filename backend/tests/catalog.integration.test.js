@@ -43,6 +43,56 @@ describe("Court catalog query validation on Express 5", () => {
   });
 });
 
+describe("Vietnamese catalog search", () => {
+  it.each([
+    ["/api/courts", "court", "san cau long do", "Sân cầu lông đỏ"],
+    ["/api/facilities", "facility", "thu duc", "Thủ Đức"],
+  ])("finds the same item with accented or unaccented keywords on %s", async (path, key, plain, accented) => {
+    const fixture = await seedCourtFixture({
+      court: { name: "SÂN CẦU LÔNG ĐỎ A1".normalize("NFD") },
+      facility: { name: "Cụm sân Thủ Đức" },
+    });
+
+    for (const q of [plain, accented, accented.toUpperCase(), accented.normalize("NFD")]) {
+      const response = await request(app).get(path).query({ q }).expect(200);
+      expect(response.body.data.map(({ _id }) => _id)).toEqual([String(fixture[key]._id)]);
+    }
+  });
+
+  it("treats punctuation in search terms as literal text", async () => {
+    const { court, facility } = await seedCourtFixture({
+      court: { name: "Sân [Đỏ]" },
+      facility: { name: "Cơ sở [Đỏ]" },
+    });
+    await seedCourtFixture({ court: { name: "Sân đỏ" }, facility: { name: "Cơ sở đỏ" } });
+
+    const courts = await request(app).get("/api/courts").query({ q: "[do]" }).expect(200);
+    const facilities = await request(app).get("/api/facilities").query({ q: "[do]" }).expect(200);
+
+    expect(courts.body.data.map(({ _id }) => _id)).toEqual([String(court._id)]);
+    expect(facilities.body.data.map(({ _id }) => _id)).toEqual([String(facility._id)]);
+  });
+
+  it("combines accent-insensitive search with price filtering and pagination", async () => {
+    await seedCourtFixture({ court: { name: "Sân Thủ Đức A1", pricePerHour: 60000 } });
+    await seedCourtFixture({ court: { name: "Sân Thủ Đức A2", pricePerHour: 80000 } });
+    const { court } = await seedCourtFixture({ court: { name: "Sân Thủ Đức A3", pricePerHour: 100000 } });
+    await seedCourtFixture({ court: { name: "Sân Quận 7", pricePerHour: 90000 } });
+
+    const response = await request(app).get("/api/courts").query({
+      q: "thu duc", minPrice: 70000, sortBy: "price", limit: 1, page: 2,
+    }).expect(200);
+
+    expect(response.body.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
+    expect(response.body.data.map(({ _id }) => _id)).toEqual([String(court._id)]);
+  });
+
+  it.each(["/api/courts", "/api/facilities"])("returns 422 for an oversized search term on %s", async (path) => {
+    const response = await request(app).get(path).query({ q: "a".repeat(201) }).expect(422);
+    expect(response.body.errors).toEqual([expect.objectContaining({ field: "q" })]);
+  });
+});
+
 describe("Facility administration", () => {
   it("creates, reads, edits and hides a facility through the Admin API", async () => {
     const { adminToken } = await seedCourtFixture();

@@ -5,6 +5,7 @@ const {
   adminOnly, allowInactiveCatalog, validateCatalogId, validateCatalogBody, serializeCatalogWrite,
 } = require("../middlewares/catalog");
 const { handleValidation } = require("../middlewares/validate");
+const { maxCatalogSearchLength } = require("../utils/search");
 
 const fields = {
   name: "string",
@@ -54,8 +55,8 @@ const fields = {
  *       - $ref: '#/components/parameters/IncludeInactive'
  *       - in: query
  *         name: q
- *         description: Tìm theo một phần tên cơ sở, không phân biệt hoa thường
- *         schema: { type: string }
+ *         description: Tìm theo một phần tên cơ sở, không phân biệt hoa thường hoặc dấu tiếng Việt
+ *         schema: { type: string, maxLength: 200 }
  *       - in: query
  *         name: district
  *         schema: { type: string, example: TP. Thủ Đức }
@@ -81,7 +82,8 @@ const fields = {
  */
 router.get(
   "/",
-  query("q").optional().isString().bail().trim(),
+  query("q").optional().isString().bail().trim().isLength({ max: maxCatalogSearchLength })
+    .withMessage(`Từ khóa tìm kiếm tối đa ${maxCatalogSearchLength} ký tự`),
   query("district").optional().isString().bail().trim(),
   handleValidation,
   allowInactiveCatalog,
