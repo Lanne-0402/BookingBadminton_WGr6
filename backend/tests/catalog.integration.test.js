@@ -80,3 +80,43 @@ describe("Facility administration", () => {
     await api.get(detailUrl).expect(404);
   });
 });
+
+describe("Court administration", () => {
+  it("creates, reads, updates and hides a court through the Admin API", async () => {
+    const { facility, adminToken } = await seedCourtFixture();
+    const api = request(app);
+    const auth = { Authorization: "Bearer " + adminToken };
+    const facilityId = String(facility._id);
+
+    const created = await api.post("/api/courts").set(auth).send({
+      name: "Court B",
+      facilityId,
+      surfaceType: "SAN_GO",
+      pricePerHour: 85000,
+      peakPricePerHour: 120000,
+    }).expect(201);
+    const { _id, slug } = created.body.data;
+    expect(created.body.data).toMatchObject({ facilityId, status: "ACTIVE", isActive: true });
+
+    const detailUrl = "/api/courts/" + slug;
+    const writeUrl = "/api/courts/" + _id;
+    const detail = await api.get(detailUrl).expect(200);
+    expect(detail.body.data).toMatchObject({
+      _id,
+      surfaceType: "SAN_GO",
+      facilityId: { _id: facilityId, name: facility.name },
+    });
+
+    const updated = await api.put(writeUrl).set(auth).send({
+      pricePerHour: 90000,
+      status: "MAINTENANCE",
+    }).expect(200);
+    expect(updated.body.data).toMatchObject({
+      _id, slug, pricePerHour: 90000, peakPricePerHour: 120000, status: "MAINTENANCE",
+    });
+
+    const hidden = await api.delete(writeUrl).set(auth).expect(200);
+    expect(hidden.body.data).toMatchObject({ _id, isActive: false });
+    await api.get(detailUrl).expect(404);
+  });
+});
