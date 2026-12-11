@@ -154,6 +154,7 @@ export default function BookingWidget({
   const [shuttlecockTubes, setShuttlecockTubes] = useState<number>(0);
   const [extrasOpen, setExtrasOpen] = useState<boolean>(false);
   const [activeHold, setActiveHold] = useState<BookingHold | null>(null);
+  const [holdDismissed, setHoldDismissed] = useState<boolean>(false);
   const [remainingMs, setRemainingMs] = useState<number>(0);
   const [createdBooking, setCreatedBooking] = useState<Booking | null>(null);
   const [vietQrOpen, setVietQrOpen] = useState<boolean>(false);
@@ -306,17 +307,54 @@ export default function BookingWidget({
     mutationFn: createSlotHold,
     onSuccess: (hold) => {
       setActiveHold(hold);
+      setHoldDismissed(false);
       setRemainingMs(Math.max(0, Date.parse(hold.expiresAt) - Date.now()));
-      toast.success("Đã khóa sân trong 5 phút");
       void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
     },
     onError: (err) => {
+      setHoldDismissed(true);
       toast.error(getApiErrorMessage(err, "Không thể giữ chỗ lúc này"));
       if (axios.isAxiosError(err) && (err.response?.status === 409 || err.response?.status === 503)) {
         void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
       }
     },
   });
+
+  // Auto-hold slots smoothly after a short 600ms debounce once user picks a range
+  const { mutate: triggerAutoHold, isPending: isHoldPending } = holdMutation;
+  useEffect(() => {
+    if (!user || !holdEnabled || isMaintenance || !selectionRange || holdDismissed) return;
+    if (
+      activeHold &&
+      activeHold.courtId === courtId &&
+      activeHold.date === selectedDate &&
+      activeHold.startTime === selectionRange.startTime &&
+      activeHold.endTime === selectionRange.endTime
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      triggerAutoHold({
+        courtId,
+        date: selectedDate,
+        startTime: selectionRange.startTime,
+        endTime: selectionRange.endTime,
+      });
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    holdEnabled,
+    isMaintenance,
+    selectionRange,
+    holdDismissed,
+    activeHold,
+    courtId,
+    selectedDate,
+    triggerAutoHold,
+  ]);
 
   const bookingMutation = useMutation({
     mutationFn: createBooking,
@@ -347,6 +385,7 @@ export default function BookingWidget({
   const handleDateChange = (nextDate: string) => {
     if (!nextDate || nextDate === selectedDate) return;
     if (activeHold) void releaseHoldBestEffort(activeHold, false);
+    setHoldDismissed(false);
     setSelectedDate(nextDate);
     setSelectedHours([]);
   };
@@ -354,6 +393,7 @@ export default function BookingWidget({
   const handleSlotClick = (slot: TimeSlot) => {
     if (isMaintenance || !isSlotSelectable(slot)) return;
     if (activeHold) void releaseHoldBestEffort(activeHold, false);
+    setHoldDismissed(false);
 
     const clickedHour = parseHourNumber(slot.startTime);
     const slotMap = new Map((slotsData?.slots ?? []).map((s) => [parseHourNumber(s.startTime), s]));
@@ -942,7 +982,7 @@ export default function BookingWidget({
                 </p>
               ) : (
                 <>
-                  {/* Active 5-minute Hold Strip — clean surface + hairline, zero neon border */}
+                  {/* Active 5-minute Hold Strip — auto-acquired on slot selection */}
                   {holdEnabled && activeHold && (
                     <div className="rounded-lg border border-emerald-600/30 bg-emerald-50/50 p-3 dark:bg-emerald-950/20">
                       <div className="flex items-center justify-between gap-2">
@@ -961,7 +1001,10 @@ export default function BookingWidget({
                           </span>
                           <button
                             type="button"
-                            onClick={() => void releaseHoldBestEffort(activeHold, true)}
+                            onClick={() => {
+                              setHoldDismissed(true);
+                              void releaseHoldBestEffort(activeHold, true);
+                            }}
                             aria-label="Hủy giữ chỗ"
                             className="rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                           >
@@ -973,20 +1016,31 @@ export default function BookingWidget({
                     </div>
                   )}
 
-                  {holdEnabled && !activeHold && (
+                  {holdEnabled && !activeHold && !holdDismissed && (
+                    <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                      <Loader2 className="size-3.5 animate-spin" />
+                      <span>{isHoldPending ? "Đang giữ chỗ trong 5 phút..." : "Đang khóa khung giờ..."}</span>
+                    </div>
+                  )}
+
+                  {holdEnabled && !activeHold && holdDismissed && (
                     <Button
                       type="button"
-                      className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.99]"
-                      disabled={holdMutation.isPending}
-                      onClick={handleRequestHold}
+                      variant="outline"
+                      className="w-full gap-1.5 active:scale-[0.99]"
+                      disabled={isHoldPending}
+                      onClick={() => {
+                        setHoldDismissed(false);
+                        handleRequestHold();
+                      }}
                       data-testid="hold-slot-btn"
                     >
-                      {holdMutation.isPending ? (
+                      {isHoldPending ? (
                         <Loader2 className="size-4 animate-spin" />
                       ) : (
                         <Lock className="size-4" />
                       )}
-                      Giữ chỗ 5 phút · {selectionRange.startTime}–{selectionRange.endTime}
+                      Giữ chỗ lại (5 phút) · {selectionRange.startTime}–{selectionRange.endTime}
                     </Button>
                   )}
 
