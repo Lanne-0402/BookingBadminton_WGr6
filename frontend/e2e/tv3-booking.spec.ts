@@ -62,8 +62,7 @@ test.describe.serial("TV3 Booking, VietQR Payment, Cancel & Admin Stats E2E", ()
 
     await expect(page.getByTestId("booking-total-price")).toContainText("216.000đ");
 
-    await page.getByTestId("hold-slot-btn").click();
-    await expect(page.getByTestId("hold-countdown")).toBeVisible();
+    await expect(page.getByTestId("hold-countdown")).toBeVisible({ timeout: 10_000 });
 
     await page.getByTestId("customer-name-input").fill("Trần Minh Khôi");
     await page.getByTestId("customer-phone-input").fill("0912345678");

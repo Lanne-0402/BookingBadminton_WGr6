@@ -13,7 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { buildVietQrImageUrl } from "@/lib/bookingApi";
+import { buildVietQrImageUrl, getVietQrConfig } from "@/lib/bookingApi";
 import { formatVnd } from "@/lib/bookingFormat";
 import { payBookingMockServerAction } from "@/app/actions/bookingActions";
 import type { Booking } from "@/types";
@@ -36,6 +36,7 @@ export function VietQrPayDialog({
   if (!booking) return null;
 
   const qrUrl = buildVietQrImageUrl(booking.totalPrice, booking.bookingCode);
+  const { bank, account } = getVietQrConfig();
   const transferContent = `BOOBAD ${booking.bookingCode}`;
 
   const handleCopy = async () => {
@@ -112,7 +113,7 @@ export function VietQrPayDialog({
             </div>
             <div className="flex items-center justify-between px-3 py-2">
               <span className="text-muted-foreground">Ngân hàng</span>
-              <span className="font-medium">MB Bank · 0901234567</span>
+              <span className="font-mono text-xs font-medium">{bank} · {account}</span>
             </div>
             <div className="flex items-center justify-between gap-2 px-3 py-2">
               <span className="text-muted-foreground">Nội dung CK</span>
