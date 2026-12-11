@@ -178,3 +178,52 @@ describe("Court deletion conflict", () => {
     }
   );
 });
+
+describe("Reading hidden catalog records", () => {
+  it("returns 401 for guests and 403 for users on all four Admin reads", async () => {
+    const { court, facility, userToken } = await seedCourtFixture({
+      facility: { isActive: false },
+      court: { isActive: false },
+    });
+    const paths = [
+      "/api/facilities",
+      "/api/facilities/" + facility.slug,
+      "/api/courts",
+      "/api/courts/" + court.slug,
+    ];
+
+    for (const path of paths) {
+      await request(app).get(path).query({ includeInactive: true }).expect(401);
+      await request(app).get(path).query({ includeInactive: true })
+        .set("Authorization", "Bearer " + userToken).expect(403);
+    }
+  });
+
+  it("exposes hidden records to Admin only when explicitly requested", async () => {
+    const { court, facility, adminToken } = await seedCourtFixture({
+      facility: { isActive: false },
+      court: { isActive: false },
+    });
+    const api = request(app);
+    const auth = { Authorization: "Bearer " + adminToken };
+
+    for (const [listUrl, item] of [["/api/facilities", facility], ["/api/courts", court]]) {
+      const slugUrl = listUrl + "/" + item.slug;
+      const standard = await api.get(listUrl).set(auth).query({ includeInactive: false }).expect(200);
+      expect(standard.body.data).toEqual([]);
+      await api.get(slugUrl).expect(404);
+
+      const hiddenList = await api.get(listUrl).set(auth).query({ includeInactive: true }).expect(200);
+      expect(hiddenList.body.data).toEqual([
+        expect.objectContaining({ _id: String(item._id), isActive: false }),
+      ]);
+      const hiddenItem = await api.get(slugUrl).set(auth).query({ includeInactive: true }).expect(200);
+      expect(hiddenItem.body.data).toMatchObject({ _id: String(item._id), isActive: false });
+    }
+  });
+
+  it("rejects a non-boolean includeInactive value", async () => {
+    const response = await request(app).get("/api/courts?includeInactive=maybe").expect(422);
+    expect(response.body.errors).toEqual([expect.objectContaining({ field: "includeInactive" })]);
+  });
+});
