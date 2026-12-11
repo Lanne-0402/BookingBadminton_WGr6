@@ -3,8 +3,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { AlertCircle, X } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import type { FieldPath, FieldValues, UseFormSetError } from "react-hook-form";
 import toast from "react-hot-toast";
-import { describeCatalogError } from "@/lib/admin-catalog";
+import { catalogValidationIssues, describeCatalogError } from "@/lib/admin-catalog";
 
 export const primaryButton = "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white transition hover:bg-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 disabled:cursor-not-allowed disabled:opacity-50";
 export const secondaryButton = "inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground transition hover:border-emerald-300 hover:text-green-900 dark:hover:text-green-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:opacity-50";
@@ -12,6 +13,29 @@ export const catalogInput = "w-full rounded-lg border border-input bg-card px-3 
 
 export function catalogSuccess(message: string) {
   toast.success(message, { position: "bottom-center", style: { pointerEvents: "none" } });
+}
+
+export function useCatalogFormErrors<Values extends FieldValues>(
+  error: unknown,
+  fields: readonly FieldPath<Values>[],
+  setError: UseFormSetError<Values>,
+) {
+  useEffect(() => {
+    const issues = catalogValidationIssues(error);
+    let focusNext = true;
+    for (const field of fields) {
+      const issue = issues.find((entry) => entry.field === field && entry.message);
+      if (issue) {
+        setError(field, { type: "server", message: issue.message }, { shouldFocus: focusNext });
+        focusNext = false;
+      }
+    }
+  }, [error, fields, setError]);
+
+  const issues = catalogValidationIssues(error);
+  return Boolean(error) && (
+    issues.length === 0 || issues.some(({ field, message }) => !message || !fields.some((name) => name === field))
+  );
 }
 
 export function CatalogError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
