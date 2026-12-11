@@ -120,3 +120,21 @@ describe("Court administration", () => {
     await api.get(detailUrl).expect(404);
   });
 });
+
+describe("Facility deletion conflict", () => {
+  it("returns 409 while a visible court remains, even if it is under maintenance", async () => {
+    const { facility, court, adminToken } = await seedCourtFixture({ court: { status: "MAINTENANCE" } });
+    const api = request(app);
+    const response = await api.delete("/api/facilities/" + facility._id)
+      .set("Authorization", "Bearer " + adminToken).expect(409);
+    expect(response.body).toMatchObject({
+      success: false,
+      message: "Cơ sở vẫn còn sân chưa ẩn",
+    });
+
+    const detail = await api.get("/api/facilities/" + facility.slug).expect(200);
+    expect(detail.body.data.courts).toEqual([
+      expect.objectContaining({ _id: String(court._id), status: "MAINTENANCE", isActive: true }),
+    ]);
+  });
+});
