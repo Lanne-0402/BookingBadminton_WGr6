@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
   CalendarCheck,
@@ -25,6 +26,7 @@ import { useThemeStore } from "@/store/useThemeStore";
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
   const mounted = useHydrated();
 
@@ -39,6 +41,7 @@ export default function Navbar() {
       // Vẫn xóa phiên phía client ngay cả khi accessToken đã hết hạn
     } finally {
       clearAuth();
+      queryClient.clear();
       setMobileOpen(false);
       toast.success("Đã đăng xuất thành công");
       router.push("/login");
