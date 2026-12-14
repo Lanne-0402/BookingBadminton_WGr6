@@ -119,7 +119,7 @@ const createSlotHoldService = (options = {}) => {
   };
 
   /**
-   * Release a hold owned by `userId`.
+   * Release a hold owned by `userId` and return its metadata when available.
    * @param {string} holdId
    * @param {string} userId
    */
@@ -128,7 +128,7 @@ const createSlotHoldService = (options = {}) => {
       throw httpError(503, "Tính năng giữ chỗ tạm thời đang tắt");
     }
 
-    const { status } = await store.releaseHoldById(holdId, userId);
+    const { status, hold } = await store.releaseHoldById(holdId, userId);
     if (status === "NOT_FOUND") {
       throw httpError(404, "Không tìm thấy phiên giữ chỗ hoặc đã hết hạn");
     }
@@ -136,6 +136,7 @@ const createSlotHoldService = (options = {}) => {
       throw httpError(403, "Bạn không có quyền hủy phiên giữ chỗ này");
     }
     logEvent("info", "hold.released", { holdId, userId });
+    return hold ?? null;
   };
 
   /**

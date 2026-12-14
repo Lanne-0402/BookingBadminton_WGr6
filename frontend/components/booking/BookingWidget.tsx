@@ -192,11 +192,17 @@ export default function BookingWidget({
     error: slotsQueryError,
     refetch: refetchSlots,
   } = useQuery({
-    queryKey: ["court-slots", courtId, selectedDate],
+    queryKey: ["court-slots", courtId, selectedDate, user?._id ?? "guest"],
     queryFn: () => getCourtSlots(courtId, selectedDate),
     enabled: Boolean(courtId && selectedDate),
     staleTime: 15_000,
     retry: 1,
+    refetchInterval: (query) => {
+      const hasOtherHold = query.state.data?.slots.some(
+        (s) => s.status === "held" && !s.heldByMe
+      );
+      return hasOtherHold ? 15_000 : false;
+    },
   });
 
   // Realtime SSE subscription for live slot hold / booking updates

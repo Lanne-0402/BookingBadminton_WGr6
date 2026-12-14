@@ -78,11 +78,11 @@ local holdIdKey = KEYS[1]
 local userId = ARGV[1]
 local raw = redis.call("GET", holdIdKey)
 if not raw then
-  return "NOT_FOUND"
+  return {"NOT_FOUND"}
 end
 local hold = cjson.decode(raw)
 if hold.userId ~= userId then
-  return "FORBIDDEN"
+  return {"FORBIDDEN"}
 end
 for _, h in ipairs(hold.slots) do
   local slotKey = "hold:slot:" .. hold.courtId .. ":" .. hold.date .. ":" .. h
@@ -99,7 +99,7 @@ local userKey = "hold:user:" .. userId
 if redis.call("GET", userKey) == hold.holdId then
   redis.call("DEL", userKey)
 end
-return "RELEASED"
+return {"RELEASED", raw}
 `;
 
 /**
@@ -219,14 +219,14 @@ const createSlotLockStore = (options = {}) => {
   /**
    * @param {string} holdId
    * @param {string} userId
-   * @returns {"RELEASED" | "NOT_FOUND" | "FORBIDDEN"}
+   * @returns {{ status: "RELEASED" | "NOT_FOUND" | "FORBIDDEN", hold?: HoldRecord }}
    */
   const memReleaseHoldById = (holdId, userId) => {
     const raw = memGet(holdIdKey(holdId));
-    if (!raw) return "NOT_FOUND";
+    if (!raw) return { status: "NOT_FOUND" };
     /** @type {HoldRecord} */
     const hold = JSON.parse(raw);
-    if (hold.userId !== userId) return "FORBIDDEN";
+    if (hold.userId !== userId) return { status: "FORBIDDEN" };
 
     for (const hour of hold.slots) {
       const sKey = slotKey(hold.courtId, hold.date, hour);
@@ -243,7 +243,7 @@ const createSlotLockStore = (options = {}) => {
     if (memGet(userHoldKey(userId)) === hold.holdId) {
       memory.delete(userHoldKey(userId));
     }
-    return "RELEASED";
+    return { status: "RELEASED", hold };
   };
 
   /**
@@ -406,18 +406,21 @@ const createSlotLockStore = (options = {}) => {
   /**
    * @param {string} holdId
    * @param {string} userId
-   * @returns {Promise<{ status: "RELEASED" | "NOT_FOUND" | "FORBIDDEN" }>}
+   * @returns {Promise<{ status: "RELEASED" | "NOT_FOUND" | "FORBIDDEN", hold?: HoldRecord }>}
    */
   const releaseHoldById = async (holdId, userId) =>
     runWithFallback(
       "releaseHoldById",
       async (client) => {
-        const status = /** @type {"RELEASED" | "NOT_FOUND" | "FORBIDDEN"} */ (
-          await client.eval(RELEASE_HOLD_BY_ID_LUA, 1, holdIdKey(holdId), userId)
-        );
-        return { status };
+        const res = await client.eval(RELEASE_HOLD_BY_ID_LUA, 1, holdIdKey(holdId), userId);
+        if (Array.isArray(res)) {
+          const status = /** @type {"RELEASED" | "NOT_FOUND" | "FORBIDDEN"} */ (res[0]);
+          const hold = res[1] ? /** @type {HoldRecord} */ (JSON.parse(String(res[1]))) : undefined;
+          return hold ? { status, hold } : { status };
+        }
+        return { status: /** @type {"RELEASED" | "NOT_FOUND" | "FORBIDDEN"} */ (res) };
       },
-      () => ({ status: memReleaseHoldById(holdId, userId) })
+      () => memReleaseHoldById(holdId, userId)
     );
 
   /**

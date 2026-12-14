@@ -119,6 +119,10 @@ const BookingSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -149,6 +153,7 @@ BookingSchema.pre("save", async function () {
 BookingSchema.index({ courtId: 1, date: 1, status: 1 });
 BookingSchema.index({ userId: 1, createdAt: -1 });
 BookingSchema.index({ status: 1, date: -1 });
+BookingSchema.index({ status: 1, paymentStatus: 1, expiresAt: 1 });
 BookingSchema.index(
   { courtId: 1, date: 1, slots: 1 },
   {
