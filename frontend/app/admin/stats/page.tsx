@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { getApiErrorMessage, getStatsOverview } from "@/lib/bookingApi";
+import { useAuthStore } from "@/store/useAuthStore";
 import { BOOKING_STATUS_META, formatDateVN, formatVnd } from "@/lib/bookingFormat";
 import { exportStatsToExcelCsv } from "@/lib/bookingExport";
 import { Button } from "@/components/ui/button";
@@ -52,9 +53,11 @@ function formatAxisVnd(val: number): string {
 }
 
 export default function AdminStatsPage() {
+  const user = useAuthStore((s) => s.user);
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["stats-overview"],
+    queryKey: ["stats-overview", user?._id ?? "guest"],
     queryFn: getStatsOverview,
+    enabled: Boolean(user?._id),
     staleTime: 20_000,
   });
 

@@ -1,6 +1,10 @@
 // @ts-check
 const request = require("supertest");
 const app = require("../src/app");
+const Booking = require("../src/models/Booking");
+const { createBookingService, PENDING_EXPIRY_MS } = require("../src/services/bookingService");
+const { createSlotLockStore } = require("../src/services/slotLockStore");
+const { createSlotHoldService } = require("../src/services/slotHoldService");
 const { getTodayDateVN } = require("../src/utils/timeHelper");
 const {
   connectTestDB,
@@ -130,5 +134,183 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
     expect(paidByAdmin.status).toBe(200);
     expect(paidByAdmin.body.data.status).toBe("COMPLETED");
     expect(paidByAdmin.body.data.paymentStatus).toBe("PAID");
+  });
+
+  it("prevents lost updates on concurrent pay/complete/cancel and auto-expires stale PENDING bookings", async () => {
+    let nowMs = Date.now();
+    const lockStore = createSlotLockStore({ nowFn: () => nowMs });
+    const holdSvc = createSlotHoldService({ store: lockStore, nowFn: () => nowMs, isEnabledFn: () => true });
+    const svc = createBookingService({ holdService: holdSvc, nowFn: () => nowMs });
+
+    const { court, user, userToken, admin } = await seedCourtFixture();
+    const date = futureVnDate(4);
+
+    // 1. Auto-expire unpaid PENDING bookings past PENDING_EXPIRY_MS & ignore past-date PENDING in cap
+    await Booking.create({
+      userId: user._id,
+      courtId: court._id,
+      facilityId: court.facilityId,
+      customerName: "Old Pending",
+      customerPhone: "0912345678",
+      date: "2020-01-01",
+      startTime: "08:00",
+      endTime: "09:00",
+      durationHours: 1,
+      courtPrice: 80000,
+      discountAmount: 0,
+      totalPrice: 80000,
+      status: "PENDING",
+    });
+
+    const createdBookings = [];
+    for (let i = 0; i < 5; i += 1) {
+      const hour = String(6 + i).padStart(2, "0");
+      const endHour = String(7 + i).padStart(2, "0");
+      const b = await svc.createBooking({
+        userId: user._id.toString(),
+        courtId: court._id.toString(),
+        date,
+        startTime: `${hour}:00`,
+        endTime: `${endHour}:00`,
+        customerName: "Nguyễn Văn A",
+        customerPhone: "0912345678",
+      });
+      createdBookings.push(b);
+    }
+
+    // Past-date PENDING did not eat today's 5-cap, and 6th active booking fails with 409
+    await expect(
+      svc.createBooking({
+        userId: user._id.toString(),
+        courtId: court._id.toString(),
+        date,
+        startTime: "11:00",
+        endTime: "12:00",
+        customerName: "Nguyễn Văn A",
+        customerPhone: "0912345678",
+      })
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Advance clock past 15m -> lazy-expiry frees slots & quota
+    nowMs += PENDING_EXPIRY_MS + 1000;
+    const slotsAfterExpiry = await svc.getAvailableSlots({
+      courtId: court._id.toString(),
+      date,
+      userId: user._id.toString(),
+    });
+    expect(slotsAfterExpiry.slots.find((s) => s.startTime === "06:00")?.status).toBe("available");
+
+    const rebooked = await svc.createBooking({
+      userId: user._id.toString(),
+      courtId: court._id.toString(),
+      date,
+      startTime: "06:00",
+      endTime: "07:00",
+      customerName: "Nguyễn Văn A",
+      customerPhone: "0912345678",
+    });
+    expect(rebooked.status).toBe("PENDING");
+
+    // 2. CAS guard: payBookingMock cannot revert COMPLETED -> CONFIRMED if admin completes concurrently
+    const confirmedBooking = await svc.createBooking({
+      userId: user._id.toString(),
+      courtId: court._id.toString(),
+      date,
+      startTime: "14:00",
+      endTime: "15:00",
+      customerName: "CAS Test",
+      customerPhone: "0912345678",
+    });
+    await svc.updateBookingStatus({
+      bookingId: confirmedBooking._id.toString(),
+      status: "CONFIRMED",
+      adminId: admin._id.toString(),
+    });
+
+    const origFindOneAndUpdate = Booking.findOneAndUpdate.bind(Booking);
+    let injectedComplete = false;
+    const spy = vi.spyOn(Booking, "findOneAndUpdate").mockImplementation(
+      /** @type {any} */ (
+        (filter, update, opts) => {
+          const query = origFindOneAndUpdate(filter, update, opts);
+          if (
+            !injectedComplete &&
+            filter &&
+            typeof filter === "object" &&
+            "paymentStatus" in filter &&
+            filter.status === "CONFIRMED"
+          ) {
+            injectedComplete = true;
+            const origExec = query.exec.bind(query);
+            query.exec = async () => {
+              await origFindOneAndUpdate(
+                { _id: confirmedBooking._id },
+                { $set: { status: "COMPLETED" } },
+                { new: true }
+              );
+              return origExec();
+            };
+          }
+          return query;
+        }
+      )
+    );
+
+    await expect(
+      svc.payBookingMock({
+        bookingId: confirmedBooking._id.toString(),
+        userId: user._id.toString(),
+        role: "USER",
+        paymentMethod: "VIETQR",
+      })
+    ).rejects.toMatchObject({ status: 409 });
+
+    const persistedAfterCas = await Booking.findById(confirmedBooking._id).lean();
+    expect(persistedAfterCas?.status).toBe("COMPLETED");
+    expect(persistedAfterCas?.paymentStatus).toBe("UNPAID");
+    spy.mockRestore();
+
+    // 3. Atomic pipeline cancel: even if payment completes right before cancel updates DB, status=CANCELLED gets paymentStatus=REFUNDED
+    const raceCancelBooking = await svc.createBooking({
+      userId: user._id.toString(),
+      courtId: court._id.toString(),
+      date,
+      startTime: "16:00",
+      endTime: "17:00",
+      customerName: "Refund Race",
+      customerPhone: "0912345678",
+    });
+
+    let injectedPay = false;
+    const cancelSpy = vi.spyOn(Booking, "findOneAndUpdate").mockImplementation(
+      /** @type {any} */ (
+        (filter, update, opts) => {
+          const query = origFindOneAndUpdate(filter, update, opts);
+          if (!injectedPay && Array.isArray(update)) {
+            injectedPay = true;
+            const origExec = query.exec.bind(query);
+            query.exec = async () => {
+              await origFindOneAndUpdate(
+                { _id: raceCancelBooking._id },
+                { $set: { status: "CONFIRMED", paymentStatus: "PAID", paymentRef: "VQR-RACE" } },
+                { new: true }
+              );
+              return origExec();
+            };
+          }
+          return query;
+        }
+      )
+    );
+
+    const cancelledAfterPay = await svc.cancelBooking({
+      bookingId: raceCancelBooking._id.toString(),
+      userId: user._id.toString(),
+      cancelReason: "Đổi lịch",
+    });
+    expect(cancelledAfterPay.status).toBe("CANCELLED");
+    expect(cancelledAfterPay.paymentStatus).toBe("REFUNDED");
+    cancelSpy.mockRestore();
+    expect(userToken).toBeTruthy();
   });
 });

@@ -3,6 +3,7 @@ const request = require("supertest");
 const app = require("../src/app");
 const Booking = require("../src/models/Booking");
 const { slotHoldService } = require("../src/services/slotHoldService");
+const { slotStreamService } = require("../src/services/slotStreamService");
 const { getTodayDateVN, addDaysVN } = require("../src/utils/timeHelper");
 const {
   connectTestDB,
@@ -288,10 +289,25 @@ describe("Slots, Quote & Slot Hold endpoints (Task 5)", () => {
         .set("Authorization", `Bearer ${otherToken}`);
       expect(forbiddenDel.status).toBe(403);
 
+      /** @type {Array<{ courtId: string, date?: string, type: string }>} */
+      const emitted = [];
+      const unsubscribe = slotStreamService.subscribeCourtSlots(
+        fixture.court._id.toString(),
+        tomorrow,
+        (evt) => emitted.push(evt)
+      );
       const ownerDel = await request(app)
         .delete(`/api/bookings/holds/${holdId}`)
         .set("Authorization", `Bearer ${fixture.userToken}`);
+      unsubscribe();
       expect(ownerDel.status).toBe(200);
+      expect(emitted).toEqual([
+        expect.objectContaining({
+          courtId: fixture.court._id.toString(),
+          date: tomorrow,
+          type: "hold.released",
+        }),
+      ]);
 
       const missingDel = await request(app)
         .delete(`/api/bookings/holds/${holdId}`)
