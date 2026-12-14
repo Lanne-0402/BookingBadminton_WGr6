@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { registerUnauthorizedHandler } from "@/lib/api";
 import { setAuthCookies } from "@/lib/authCookie";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -13,6 +14,7 @@ import { useThemeStore } from "@/store/useThemeStore";
  */
 export default function ThemeProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const theme = useThemeStore((s) => s.theme);
   const accessToken = useAuthStore((s) => s.accessToken);
   const refreshToken = useAuthStore((s) => s.refreshToken);
@@ -30,9 +32,10 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     registerUnauthorizedHandler((targetPath) => {
+      queryClient.clear();
       router.replace(targetPath);
     });
-  }, [router]);
+  }, [queryClient, router]);
 
   return <>{children}</>;
 }
