@@ -62,7 +62,65 @@ BookingBadminton_WGr6/
 
 ---
 
-## 2. Sơ Đồ Quan Hệ Dữ Liệu (ERD)
+## 2. Hướng Dẫn Cài Đặt, Chạy Local & Kiểm Thử
+
+### Bước 1: Clone repo & cấu hình biến môi trường
+```bash
+git clone https://github.com/Lanne-0402/BookingBadminton_WGr6.git
+cd BookingBadminton_WGr6
+```
+
+- Tạo `backend/.env` từ `backend/.env.example` và điền `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, thông tin Cloudinary.
+- Tạo `frontend/.env.local` từ `frontend/.env.example`. Đặt `JWT_ACCESS_SECRET` trùng với giá trị trong `backend/.env` để `frontend/proxy.ts` xác thực chữ ký JWT bằng `jose` (giữ biến này ở phía server, không dùng tiền tố `NEXT_PUBLIC_`).
+- Frontend mặc định gọi `http://localhost:5000/api`. Đổi `NEXT_PUBLIC_API_URL` nếu backend chạy ở địa chỉ khác. Đặt `NEXT_PUBLIC_SITE_URL` thành URL công khai của frontend trước khi build để tạo canonical và URL chia sẻ đúng domain (nếu có `SITE_URL`, giá trị này được ưu tiên).
+
+### Bước 2: Chạy Backend
+```bash
+cd backend
+npm install
+npm run seed   # Khởi tạo dữ liệu mẫu (4 cơ sở, 16 sân, 5 đơn đặt, 3 tài khoản)
+npm run dev    # http://localhost:5000 | Swagger: http://localhost:5000/api-docs
+```
+
+> Chỉ chạy `npm run seed` với database mẫu. Script xóa dữ liệu cũ trong 4 collection trước khi tạo lại dữ liệu mẫu.
+
+**Tài khoản demo sau khi chạy `npm run seed`**:
+- **Admin**: `admin@badminton.vn` / `Admin@123`
+- **User**: `an.nguyen@ptit.edu.vn` / `User@123`
+
+### Bước 3: Chạy Frontend (mở terminal mới)
+```bash
+cd frontend
+npm install
+npm run dev    # http://localhost:3000
+```
+
+Trang chủ (`/`) và trang chi tiết sân (`/courts/[slug]`) làm mới dữ liệu sau 5 phút (ISR). Trang `/courts` lấy kết quả mới từ API cho từng truy vấn (SSR), với bộ lọc, sắp xếp và số trang trong URL.
+
+### Cách 2: Chạy nhanh bằng Docker Compose
+Đảm bảo đã tạo `backend/.env` (từ `backend/.env.example`) và `frontend/.env.local` (từ `frontend/.env.example`, có `JWT_ACCESS_SECRET` khớp với backend), sau đó chạy tại thư mục gốc:
+```bash
+docker compose up --build
+```
+- **Frontend**: `http://localhost:3000`
+- **Backend API & Swagger**: `http://localhost:5000/api/health` · `http://localhost:5000/api-docs`
+
+### Chạy Kiểm Thử Tự Động
+```bash
+# Backend: Typecheck + ESLint + Vitest (66+ tests) + Auth tests
+cd backend
+npm run verify
+npm run test:auth
+
+# Frontend: TypeScript + ESLint + Production Build + Playwright E2E
+cd ../frontend
+npx tsc --noEmit && npm run lint && npm run build
+npm run test:e2e
+```
+
+---
+
+## 3. Sơ Đồ Quan Hệ Dữ Liệu (ERD)
 
 ```mermaid
 erDiagram
@@ -275,3 +333,71 @@ const conflict = await Booking.findOne({
 ```
 
 ---
+
+## 7. Hợp Đồng Ghép UI Giữa Các Thành Viên
+
+1. **TV1 → TV2 (`FavoriteButton`)**: TV2 import `FavoriteButton` từ `@/components/courts/FavoriteButton` và truyền `court` (`FavoriteCourt`) vào thẻ sân hoặc trang chi tiết `/courts/[slug]` — nút tim tự đồng bộ Zustand `useFavoriteStore` và badge trên Navbar.
+2. **Bảo vệ route Next.js 16 (`frontend/proxy.ts`)**: TV1 cấu hình `proxy.ts` (thay thế `middleware.ts` từ Next.js 16) xác thực chữ ký HS256 bằng `jose`, chặn tự động `/my-bookings`, `/profile` và `/admin/*`, kết hợp `AdminLayout` và Axios auto-refresh token tại `frontend/lib/api.ts`.
+3. **TV2 ↔ TV3 (`BookingWidget`)**: Tại trang chi tiết sân `frontend/app/courts/[slug]/page.tsx` (TV2), nhúng component `<BookingWidget />` (TV3) với bộ props chuẩn tại `frontend/components/booking/BookingWidget.tsx`:
+
+```tsx
+export interface BookingWidgetProps {
+  courtId: string;
+  courtName: string;
+  pricePerHour: number;
+  peakPricePerHour: number;
+  openTime?: string;
+  closeTime?: string;
+  status?: "ACTIVE" | "MAINTENANCE";
+}
+```
+
+---
+
+## 8. Quy Trình Làm Việc GitHub
+
+1. **Không commit trực tiếp vào `main`** sau commit khởi tạo ban đầu.
+2. Luôn tạo nhánh mới từ `main`:
+   ```bash
+   git checkout main
+   git pull origin main
+   git checkout -b feature/tv1-auth-api
+   ```
+3. Commit message theo chuẩn Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
+4. Mở **Pull Request** vào `main` và review chéo giữa các thành viên trước khi Merge (chọn **Create a merge commit**, không squash để giữ lịch sử commit từng thành viên).
+
+---
+
+## 9. Hướng Dẫn Triển Khai Production (MongoDB Atlas + Railway + Vercel)
+
+### 9.1. Database — MongoDB Atlas
+1. Tạo Cluster miễn phí (M0 Replica Set) và database `badminton_booking`.
+2. Vào **Network Access** → thêm IP `0.0.0.0/0` để dịch vụ Backend trên Railway kết nối được.
+3. Chạy `cd backend && npm run seed` một lần với `MONGODB_URI` production để khởi tạo dữ liệu mẫu.
+
+### 9.2. Backend — Railway
+1. Tạo **New Project → Deploy from GitHub Repo** (`BookingBadminton_WGr6`).
+2. Vào **Settings → Source → Root Directory** đặt thành `backend` (Railway tự nhận `backend/Dockerfile` hoặc `npm start`).
+3. Vào **Settings → Deploy → Healthcheck Path** đặt thành `/api/health`.
+4. Cấu hình **Variables**:
+   - `NODE_ENV=production`
+   - `PORT=5000`
+   - `BACKEND_URL=https://<ten-service>.up.railway.app`
+   - `MONGODB_URI=<chuỗi kết nối Atlas>`
+   - `JWT_ACCESS_SECRET=<chuỗi ngẫu nhiên >= 32 ký tự>`
+   - `JWT_REFRESH_SECRET=<chuỗi ngẫu nhiên >= 32 ký tự>`
+   - `ALLOWED_ORIGINS=https://<ten-app>.vercel.app,http://localhost:3000`
+   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+   - `SLOT_HOLD_ENABLED=true`
+   - `ENABLE_BOOKING_TRANSACTION=true`
+   - `REDIS_URL` *(tùy chọn — Upstash Redis TLS; để trống hệ thống tự fail-open sang in-memory)*
+5. Bật **Public Networking → Generate Domain** (Port `5000`) và kiểm tra `GET https://<ten-service>.up.railway.app/api/health`.
+
+### 9.3. Frontend — Vercel
+1. Vào [vercel.com](https://vercel.com) → **Add New Project → Import Git Repository** (`BookingBadminton_WGr6`).
+2. Đặt **Root Directory** là `frontend`, Framework Preset: **Next.js**.
+3. Cấu hình **Environment Variables**:
+   - `NEXT_PUBLIC_API_URL=https://<ten-service>.up.railway.app/api`
+   - `NEXT_PUBLIC_SITE_URL=https://<ten-app>.vercel.app`
+   - `JWT_ACCESS_SECRET=<trùng chính xác với JWT_ACCESS_SECRET trên Railway>` (để `proxy.ts` xác thực chữ ký JWT bằng `jose`)
+4. Nhấn **Deploy** — mỗi lần merge vào `main`, Vercel và Railway tự động triển khai bản mới.
