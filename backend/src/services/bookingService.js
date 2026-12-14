@@ -1,5 +1,4 @@
 // @ts-check
-const assert = require("assert");
 const mongoose = require("mongoose");
 const Court = require("../models/Court");
 const Booking = require("../models/Booking");
@@ -11,6 +10,7 @@ const {
 } = require("../utils/priceHelper");
 const {
   MAX_BOOKING_HOURS,
+  getTodayDateVN,
   isPastSlot,
   isWithinAdvanceWindow,
   canCancelBooking,
@@ -25,6 +25,7 @@ const { slotHoldService } = require("./slotHoldService");
 const { slotStreamService } = require("./slotStreamService");
 
 const MAX_PENDING_BOOKINGS_PER_USER = 5;
+const PENDING_EXPIRY_MS = 15 * 60 * 1000;
 
 /**
  * Persist a Booking (plus its pre-save Counter increment) inside a MongoDB transaction
@@ -118,10 +119,51 @@ const createBookingService = (options = {}) => {
   const getNow = options.nowFn || (() => Date.now());
 
   /**
+   * Lazy-expire unpaid PENDING bookings past `expiresAt` so abandoned bookings
+   * release slots and free the user's active pending quota without deleting history.
+   * @param {number} [nowMs]
+   */
+  const expireStalePendingBookings = async (nowMs = getNow()) => {
+    const stale = await Booking.find({
+      status: "PENDING",
+      paymentStatus: "UNPAID",
+      expiresAt: { $ne: null, $lte: new Date(nowMs) },
+    })
+      .select("_id courtId date")
+      .lean();
+
+    if (stale.length === 0) return 0;
+
+    const ids = stale.map((item) => item._id);
+    const result = await Booking.updateMany(
+      { _id: { $in: ids }, status: "PENDING", paymentStatus: "UNPAID" },
+      { $set: { status: "CANCELLED", cancelReason: "Quá hạn thanh toán", expiresAt: null } }
+    );
+
+    if (result.modifiedCount > 0) {
+      const seen = new Set();
+      for (const item of stale) {
+        const key = `${item.courtId.toString()}:${item.date}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          slotStreamService.emitSlotChange({
+            courtId: item.courtId.toString(),
+            date: item.date,
+            type: "booking.cancelled",
+          });
+        }
+      }
+      logEvent("info", "booking.pending_expired", { count: result.modifiedCount });
+    }
+    return result.modifiedCount;
+  };
+
+  /**
    * GET /api/courts/:courtId/slots?date=YYYY-MM-DD
    * @param {{ courtId: string, date: string, userId?: string }} params
    */
   const getAvailableSlots = async ({ courtId, date, userId }) => {
+    await expireStalePendingBookings();
     const { court, facility } = await loadActiveCourtWithFacility(courtId);
     const openHour = parseHour(facility.openTime);
     const closeHour = parseHour(facility.closeTime);
@@ -242,6 +284,7 @@ const createBookingService = (options = {}) => {
       });
 
       const nowMs = getNow();
+      await expireStalePendingBookings(nowMs);
       if (isPastSlot(date, startTime, nowMs)) {
         throw httpError(400, "Không thể giữ chỗ cho khung giờ đã qua");
       }
@@ -252,6 +295,7 @@ const createBookingService = (options = {}) => {
       const activePendingCount = await Booking.countDocuments({
         userId,
         status: "PENDING",
+        date: { $gte: getTodayDateVN(nowMs) },
       });
       if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
         throw httpError(
@@ -295,8 +339,16 @@ const createBookingService = (options = {}) => {
    * @param {{ holdId: string, userId: string }} params
    */
   const releaseSlotHold = async ({ holdId, userId }) => {
-    await holds.releaseUserHold(holdId, userId);
-    slotStreamService.emitSlotChange({ courtId: "*", type: "hold.released" });
+    const releasedHold = await holds.releaseUserHold(holdId, userId);
+    if (releasedHold?.courtId) {
+      slotStreamService.emitSlotChange({
+        courtId: releasedHold.courtId,
+        date: releasedHold.date,
+        type: "hold.released",
+      });
+    } else {
+      slotStreamService.emitSlotChange({ courtId: "*", type: "hold.released" });
+    }
     return { holdId, released: true };
   };
 
@@ -343,6 +395,7 @@ const createBookingService = (options = {}) => {
       });
 
       const nowMs = getNow();
+      await expireStalePendingBookings(nowMs);
       if (isPastSlot(date, startTime, nowMs)) {
         throw httpError(400, "Không thể đặt sân cho khung giờ đã qua");
       }
@@ -353,6 +406,7 @@ const createBookingService = (options = {}) => {
       const activePendingCount = await Booking.countDocuments({
         userId,
         status: "PENDING",
+        date: { $gte: getTodayDateVN(nowMs) },
       });
       if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
         throw httpError(
@@ -394,9 +448,15 @@ const createBookingService = (options = {}) => {
         shuttlecockTubes,
       });
 
-      assert(quote.totalPrice >= 0, "Invariant violated: totalPrice < 0");
-      assert(quote.discountAmount <= quote.courtPrice, "Invariant violated: discount > courtPrice");
-      assert(slots.length === quote.durationHours, "Invariant violated: slots length mismatch");
+      if (quote.totalPrice < 0) {
+        throw httpError(500, "Lỗi tính giá: tổng tiền âm");
+      }
+      if (quote.discountAmount > quote.courtPrice) {
+        throw httpError(500, "Lỗi tính giá: giảm giá vượt tiền sân");
+      }
+      if (slots.length !== quote.durationHours) {
+        throw httpError(500, "Lỗi tính giá: số khung giờ không khớp thời lượng");
+      }
 
       let booking;
       try {
@@ -421,6 +481,7 @@ const createBookingService = (options = {}) => {
           totalPrice: quote.totalPrice,
           status: "PENDING",
           note,
+          expiresAt: new Date(nowMs + PENDING_EXPIRY_MS),
         });
       } catch (err) {
         const mongoErr = /** @type {{ code?: number, keyPattern?: Record<string, unknown> }} */ (err);
@@ -463,6 +524,7 @@ const createBookingService = (options = {}) => {
    * @param {{ userId: string, status?: string, page?: number, limit?: number }} params
    */
   const getMyBookings = async ({ userId, status, page = 1, limit = 10 }) => {
+    await expireStalePendingBookings();
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(50, Math.max(1, limit));
     /** @type {Record<string, unknown>} */
@@ -535,15 +597,20 @@ const createBookingService = (options = {}) => {
       throw httpError(409, "Chỉ được hủy lịch trước giờ chơi tối thiểu 2 tiếng");
     }
 
-    /** @type {Record<string, unknown>} */
-    const cancelSet = { status: "CANCELLED", cancelReason };
-    if (existing.paymentStatus === "PAID") {
-      cancelSet.paymentStatus = "REFUNDED";
-    }
-
     const updated = await Booking.findOneAndUpdate(
       { _id: bookingId, userId, status: { $in: ["PENDING", "CONFIRMED"] } },
-      { $set: cancelSet },
+      /** @type {any} */ ([
+        {
+          $set: {
+            status: "CANCELLED",
+            cancelReason,
+            expiresAt: null,
+            paymentStatus: {
+              $cond: [{ $eq: ["$paymentStatus", "PAID"] }, "REFUNDED", "$paymentStatus"],
+            },
+          },
+        },
+      ]),
       { new: true }
     );
 
@@ -578,6 +645,7 @@ const createBookingService = (options = {}) => {
    * }} params
    */
   const getAdminBookings = async ({ q, status, date, facilityId, page = 1, limit = 10 }) => {
+    await expireStalePendingBookings();
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(50, Math.max(1, limit));
     /** @type {Record<string, unknown>} */
@@ -634,21 +702,26 @@ const createBookingService = (options = {}) => {
       throw httpError(409, `Không thể chuyển trạng thái đơn sang ${status}`);
     }
 
-    /** @type {Record<string, unknown>} */
-    const updateFields = { status };
-    if (status === "CANCELLED") {
-      if (typeof cancelReason === "string") {
-        updateFields.cancelReason = cancelReason;
-      }
-      const current = await Booking.findById(bookingId).select("paymentStatus").lean();
-      if (current && current.paymentStatus === "PAID") {
-        updateFields.paymentStatus = "REFUNDED";
-      }
-    }
+    /** @type {any} */
+    const updateDoc =
+      status === "CANCELLED"
+        ? [
+            {
+              $set: {
+                status: "CANCELLED",
+                expiresAt: null,
+                ...(typeof cancelReason === "string" ? { cancelReason } : {}),
+                paymentStatus: {
+                  $cond: [{ $eq: ["$paymentStatus", "PAID"] }, "REFUNDED", "$paymentStatus"],
+                },
+              },
+            },
+          ]
+        : { $set: { status, expiresAt: null } };
 
     const updated = await Booking.findOneAndUpdate(
       { _id: bookingId, status: { $in: allowedFrom } },
-      { $set: updateFields },
+      updateDoc,
       { new: true }
     )
       .populate("courtId", "name slug surfaceType")
@@ -712,7 +785,7 @@ const createBookingService = (options = {}) => {
           ? "COMPLETED"
           : existing.status;
     const updated = await Booking.findOneAndUpdate(
-      { _id: bookingId, status: { $ne: "CANCELLED" }, paymentStatus: { $ne: "PAID" } },
+      { _id: bookingId, status: existing.status, paymentStatus: { $ne: "PAID" } },
       {
         $set: {
           status: nextStatus,
@@ -720,6 +793,7 @@ const createBookingService = (options = {}) => {
           paymentMethod,
           paidAt: new Date(getNow()),
           paymentRef: `VQR-${existing.bookingCode}`,
+          expiresAt: null,
         },
       },
       { new: true }
@@ -754,12 +828,14 @@ const createBookingService = (options = {}) => {
     payBookingMock,
     getAdminBookings,
     updateBookingStatus,
+    expireStalePendingBookings,
   };
 };
 
 const bookingService = createBookingService();
 
 module.exports = {
+  PENDING_EXPIRY_MS,
   createBookingService,
   bookingService,
 };

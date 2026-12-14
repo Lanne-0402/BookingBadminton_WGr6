@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
@@ -79,7 +79,13 @@ export default function MyBookingsPage() {
   const [cancelReason, setCancelReason] = useState<string>("");
   const [payTarget, setPayTarget] = useState<Booking | null>(null);
 
-  const queryKey = ["my-bookings", statusTab, page] as const;
+  const queryKey = ["my-bookings", user?._id ?? "guest", statusTab, page] as const;
+
+  useEffect(() => {
+    if (!user?._id) {
+      queryClient.removeQueries({ queryKey: ["my-bookings"] });
+    }
+  }, [user?._id, queryClient]);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey,

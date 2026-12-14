@@ -17,13 +17,13 @@ const API_BASE = (
 ).replace(/\/$/, "");
 
 async function resolveBearerToken(explicitToken?: string): Promise<string | null> {
+  if (explicitToken && explicitToken.trim()) return explicitToken.trim();
   const store = await cookies();
   const fromCookie =
     store.get("sb_access_token")?.value ||
     store.get("accessToken")?.value ||
     null;
   if (fromCookie) return decodeURIComponent(fromCookie);
-  if (explicitToken && explicitToken.trim()) return explicitToken.trim();
   return null;
 }
 

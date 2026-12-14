@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { Booking, BookingStatus } from "@/types";
+import { useAuthStore } from "@/store/useAuthStore";
 import {
   getAdminBookings,
   getApiErrorMessage,
@@ -92,6 +93,7 @@ function getFacilityName(booking: Booking): string {
 
 export default function AdminBookingsPage() {
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
 
   const [searchInput, setSearchInput] = useState<string>("");
   const [debouncedQ, setDebouncedQ] = useState<string>("");
@@ -124,7 +126,15 @@ export default function AdminBookingsPage() {
   });
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
-    queryKey: ["admin-bookings", debouncedQ, statusFilter, dateFilter, facilityFilter, page],
+    queryKey: [
+      "admin-bookings",
+      user?._id ?? "guest",
+      debouncedQ,
+      statusFilter,
+      dateFilter,
+      facilityFilter,
+      page,
+    ],
     queryFn: () =>
       getAdminBookings({
         q: debouncedQ || undefined,
@@ -134,13 +144,15 @@ export default function AdminBookingsPage() {
         page,
         limit: PAGE_LIMIT,
       }),
+    enabled: Boolean(user?._id),
     staleTime: 10_000,
   });
 
   // Lightweight pending counter for top focal action chip
   const { data: pendingMeta } = useQuery({
-    queryKey: ["admin-bookings-pending-count"],
+    queryKey: ["admin-bookings-pending-count", user?._id ?? "guest"],
     queryFn: () => getAdminBookings({ status: "PENDING", page: 1, limit: 1 }),
+    enabled: Boolean(user?._id),
     staleTime: 15_000,
   });
 
