@@ -22,8 +22,10 @@
     "src/services/**/*.js",
     "src/controllers/bookingController.js",
     "src/controllers/statsController.js",
+    "src/controllers/aiController.js",
     "src/routes/bookingRoutes.js",
     "src/routes/statsRoutes.js",
+    "src/routes/aiRoutes.js",
     "tests/**/*.js"
   ],
   "exclude": ["node_modules", ".stryker-tmp"]
