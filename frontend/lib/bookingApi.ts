@@ -2,6 +2,8 @@ import axios from "axios";
 import api from "@/lib/api";
 import type {
   AdminBookingsQuery,
+  AiAssistantResponse,
+  AiChatPayload,
   ApiResponse,
   Booking,
   BookingHold,
@@ -211,4 +213,9 @@ export function buildVietQrImageUrl(amount: number, bookingCode: string): string
   const addInfo = encodeURIComponent(`BOOBAD ${bookingCode}`);
   const encodedName = encodeURIComponent(accountName);
   return `https://img.vietqr.io/image/${encodeURIComponent(bank)}-${encodeURIComponent(account)}-compact2.png?amount=${Math.max(0, Math.round(amount))}&addInfo=${addInfo}&accountName=${encodedName}`;
+}
+
+export async function askAiBookingAssistant(payload: AiChatPayload): Promise<AiAssistantResponse> {
+  const { data } = await api.post<ApiResponse<AiAssistantResponse>>("/ai/assistant", payload);
+  return data.data;
 }

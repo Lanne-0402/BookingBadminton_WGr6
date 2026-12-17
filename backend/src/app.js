@@ -13,6 +13,7 @@ const facilityRoutes = require("./routes/facilityRoutes");
 const courtRoutes = require("./routes/courtRoutes");
 const { bookingRoutes, adminBookingRoutes } = require("./routes/bookingRoutes");
 const statsRoutes = require("./routes/statsRoutes");
+const aiRoutes = require("./routes/aiRoutes");
 
 const app = express();
 
@@ -68,6 +69,7 @@ app.use("/api/courts", courtRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/admin/bookings", adminBookingRoutes);
 app.use("/api/stats", statsRoutes);
+app.use("/api/ai", aiRoutes);
 
 // 404 Handler
 app.use((req, res) => {
