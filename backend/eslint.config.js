@@ -6,6 +6,7 @@ const TV3_FILES = [
   "src/models/Counter*.js",
   "src/config/redis*.js",
   "src/middlewares/optionalAuth*.js",
+  "src/middlewares/idempotency*.js",
   "src/validators/**/*.js",
   "src/utils/**/*.js",
   "src/services/**/*.js",
