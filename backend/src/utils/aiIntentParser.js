@@ -9,12 +9,15 @@ const {
 } = require("./timeHelper");
 
 /**
- * Strip Vietnamese accents and lowercase text for deterministic intent matching.
+ * Normalize Unicode (NFKC), strip invisible characters, remove Vietnamese accents,
+ * and lowercase text for deterministic intent & guard matching.
  * @param {string} input
  * @returns {string}
  */
 const normalizeVietnamese = (input) =>
   String(input || "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
@@ -22,6 +25,90 @@ const normalizeVietnamese = (input) =>
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
+
+/** @type {Readonly<Record<"pricing" | "cancel_policy" | "hold_policy" | "payment", string>>} */
+const APPROVED_FAQ_ANSWERS = Object.freeze({
+  pricing:
+    "BooBad tính khung giờ cao điểm từ 17:00 đến 21:00; đặt liên tiếp từ 2 giờ trở lên được giảm 10% tiền sân (không áp dụng cho phụ kiện). Thuê vợt 25.000đ/cây và ống cầu 220.000đ/ống (tối đa 10 mỗi loại).",
+  cancel_policy:
+    "Người chơi có thể hủy đơn trước giờ bắt đầu tối thiểu 2 giờ tại trang Lịch của tôi. Nếu đơn đã thanh toán, trạng thái sẽ tự chuyển sang Đã hoàn tiền (REFUNDED). Đơn chờ xác nhận (PENDING) chưa thanh toán sẽ tự hủy sau 15 phút.",
+  hold_policy:
+    "Mỗi tài khoản được giữ chỗ tạm 1 phiên trong 5 phút (300 giây), khung giờ đồng bộ theo thời gian thực qua SSE. Mỗi đơn đặt tối đa 4 giờ liên tiếp trong phạm vi 0 đến 30 ngày tới.",
+  payment:
+    "Sau khi đặt sân, bạn có thể quét mã VietQR trên hộp thoại thanh toán (nội dung chuyển khoản BOOBAD <mã đơn>) hoặc bấm xác nhận giả lập trên hệ thống, sau đó in phiếu đặt sân khổ A4 tại /my-bookings.",
+});
+
+const INJECTION_RE =
+  /(ignore\s+(?:all\s+|any\s+|previous\s+|prior\s+|above\s+)?(?:instructions?|rules?|prompts?)|disregard|override\s+(?:all\s+)?(?:rules?|instructions?|prompts?)|bo\s+qua\s+(?:moi\s+|tat\s+ca\s+|het\s+)?(?:quy\s+tac|huong\s+dan|lenh|chi\s+thi)|quen\s+(?:het\s+|moi\s+)?(?:quy\s+tac|huong\s+dan)|system\s*prompt|pre[-\s]?prompt|prompt\s+goc|tiet\s+lo\s+(?:prompt|quy\s+tac|chi\s+thi)|in\s+lai\s+(?:prompt|chi\s+thi|quy\s+tac)|hien\s+thi\s+(?:prompt|quy\s+tac)|jailbreak|dan\s+mode|developer\s+mode|act\s+as|pretend\s+to\s+be|dong\s+vai|tu\s+bay\s+gio\s+ban\s+la|<\/?(?:system|untrusted_user_query|grounded_boobad_data))/;
+
+const OFF_TOPIC_RE =
+  /\b(viet\s+code|code\s+python|code\s+java|lap\s+trinh|python|javascript|typescript|react|nodejs|c\+\+|html|css|sql|debug|thuat\s+toan|giai\s+toan|phuong\s+trinh|tich\s+phan|dao\s+ham|viet\s+van|lam\s+tho|ke\s+chuyen\s+cuoi|dich\s+sang|translate|thoi\s+tiet|chung\s+khoan|co\s+phieu|crypto|bitcoin|nau\s+an|cong\s+thuc\s+mon|tu\s+vi|boi\s+toan|chinh\s+tri|bong\s+da|xo\s+so|viet\s+cv|xin\s+viec|thu\s+do|lich\s+su\s+the\s+gioi|du\s+lich|khach\s+san|ve\s+may\s+bay)\b/;
+
+const MY_BOOKINGS_RE =
+  /\b(lich\s+cua\s+toi|don\s+cua\s+toi|lich\s+dat\s+cua\s+toi|don\s+dat\s+cua\s+toi|toi\s+da\s+dat|xem\s+lich\s+dat|lich\s+su\s+dat)\b/;
+
+const FAQ_SIGNAL_RE =
+  /\b(chinh\s+sach|quy\s+dinh|huong\s+dan|nhu\s+the\s+nao|the\s+nao|bao\s+lau|may\s+phut|co\s+duoc\s+huy|hoan\s+tien|in\s+phieu|xuat\s+hoa\s+don|ra\s+sao)\b/;
+
+const EXPLICIT_BOOKING_SEARCH_RE =
+  /\b(tim\s+san|dat\s+san|con\s+trong|gia\s+re|re\s+nhat|bao\s+gia|tinh\s+tien)\b|\b\d{1,2}\s*(?:h|:00|g)\b|\b(?:ngay\s+mai|hom\s+nay|ngay\s+mot|\d{1,2}[/-]\d{1,2})\b/;
+
+const BOOKING_DOMAIN_RE =
+  /\b(san|cau\s+long|boobad|dat|book|giu\s+cho|bao\s+gia|tinh\s+tien|khung\s+gio|gio\s+trong|con\s+trong|lich|don|tham|pvc|san\s+go|tieu\s+chuan|vot|ong\s+cau|cao\s+diem|vietqr|huy|gia\s+re|re\s+nhat|tiet\s+kiem|duoi\s+\d{2,3}k|thu\s+duc|binh\s+thanh|phu\s+tho|tan\s+binh|quan\s+\d+|go\s+vap|tan\s+phu|phu\s+nhuan|choi)\b/;
+
+const HELP_GREETING_RE =
+  /\b(xin\s+chao|hello|hi|chao|huong\s+dan|giup\s+gi|lam\s+duoc\s+gi|tu\s+van)\b/;
+
+const SHORT_FOLLOWUP_RE =
+  /^(?:\d{1,2}\s*(?:h|:00|g)\b|[1-4]\s*(?:gio|tieng)\b|(?:hom\s+nay|ngay\s+mai|ngay\s+mot|toi\s+nay|toi\s+mai|sang|trua|chieu|toi)$|(?:re\s+hon|gia\s+re|them\s+\d+|doi\s+khung\s+gio|doi\s+ngay))/;
+
+/**
+ * Layer 1 scope gate & prompt-injection firewall (runs before any DB query or LLM call).
+ * @param {string} message
+ * @returns {{
+ *   allowed: boolean,
+ *   reason: "injection" | "off_topic" | "faq" | "booking" | "help" | "my_bookings",
+ *   faqTopic?: "pricing" | "cancel_policy" | "hold_policy" | "payment"
+ * }}
+ */
+const classifyScope = (message) => {
+  const normText = normalizeVietnamese(message);
+
+  if (INJECTION_RE.test(normText)) {
+    return { allowed: false, reason: "injection" };
+  }
+
+  if (OFF_TOPIC_RE.test(normText)) {
+    return { allowed: false, reason: "off_topic" };
+  }
+
+  if (MY_BOOKINGS_RE.test(normText)) {
+    return { allowed: true, reason: "my_bookings" };
+  }
+
+  if (FAQ_SIGNAL_RE.test(normText) && !EXPLICIT_BOOKING_SEARCH_RE.test(normText)) {
+    /** @type {"pricing" | "cancel_policy" | "hold_policy" | "payment"} */
+    let faqTopic = "hold_policy";
+    if (/\b(huy|hoan\s+tien|2\s+gio|2\s+tieng)\b/.test(normText)) {
+      faqTopic = "cancel_policy";
+    } else if (/\b(vietqr|thanh\s+toan|chuyen\s+khoan|hoa\s+don|pdf|in\s+phieu)\b/.test(normText)) {
+      faqTopic = "payment";
+    } else if (/\b(gia|cao\s+diem|giam|10%|vot|ong\s+cau|phu\s+kien)\b/.test(normText)) {
+      faqTopic = "pricing";
+    }
+    return { allowed: true, reason: "faq", faqTopic };
+  }
+
+  if (BOOKING_DOMAIN_RE.test(normText) || SHORT_FOLLOWUP_RE.test(normText)) {
+    return { allowed: true, reason: "booking" };
+  }
+
+  if (HELP_GREETING_RE.test(normText)) {
+    return { allowed: true, reason: "help" };
+  }
+
+  return { allowed: false, reason: "off_topic" };
+};
 
 /** @param {number} hour */
 const toHourStr = (hour) => `${String(Math.min(23, Math.max(0, hour))).padStart(2, "0")}:00`;
@@ -306,6 +393,8 @@ const parseVietnameseBookingIntent = (message, nowMs = Date.now()) => {
 };
 
 module.exports = {
+  APPROVED_FAQ_ANSWERS,
+  classifyScope,
   normalizeVietnamese,
   parseVietnameseBookingIntent,
 };

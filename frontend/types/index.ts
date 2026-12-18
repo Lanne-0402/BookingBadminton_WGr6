@@ -323,8 +323,9 @@ export interface AiBookingSummary {
 
 export interface AiAssistantResponse {
   reply: string;
-  mode: "llm" | "smart-local";
-  intent: AiParsedIntent;
+  mode: "llm" | "smart-local" | "guard-blocked";
+  blockedReason?: string;
+  intent: AiParsedIntent | null;
   recommendations: AiRecommendation[];
   myBookings: AiBookingSummary[];
   quickReplies: string[];
