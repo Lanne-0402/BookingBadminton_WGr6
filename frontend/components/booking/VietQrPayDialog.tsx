@@ -61,6 +61,7 @@ export function VietQrPayDialog({
         bookingId: booking._id,
         paymentMethod: "VIETQR",
         accessToken: token,
+        idempotencyKey: `pay:${booking._id}`,
       });
 
       if (!result.success || !result.data) {

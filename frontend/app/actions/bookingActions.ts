@@ -31,7 +31,8 @@ async function callBackend<T>(
   path: string,
   method: "POST" | "PATCH",
   body: Record<string, unknown>,
-  explicitToken?: string
+  explicitToken?: string,
+  idempotencyKey?: string
 ): Promise<ActionResult<T>> {
   const token = await resolveBearerToken(explicitToken);
   if (!token) {
@@ -44,6 +45,7 @@ async function callBackend<T>(
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       },
       body: JSON.stringify(body),
       cache: "no-store",
@@ -117,12 +119,14 @@ export async function payBookingMockServerAction(input: {
   bookingId: string;
   paymentMethod?: PaymentMethod;
   accessToken?: string;
+  idempotencyKey?: string;
 }): Promise<ActionResult<Booking>> {
   const result = await callBackend<Booking>(
     `/bookings/${encodeURIComponent(input.bookingId)}/pay`,
     "POST",
     { paymentMethod: input.paymentMethod || "VIETQR" },
-    input.accessToken
+    input.accessToken,
+    input.idempotencyKey
   );
 
   if (result.success) {

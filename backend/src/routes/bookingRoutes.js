@@ -2,6 +2,7 @@
 const router = require("express").Router();
 const bookingController = require("../controllers/bookingController");
 const { authenticate, authorize } = require("../middlewares/auth");
+const { idempotencyMiddleware } = require("../middlewares/idempotency");
 const {
   validateQuoteBody,
   validateHoldBody,
@@ -145,7 +146,13 @@ router.delete(
  *       422:
  *         description: Dữ liệu không hợp lệ
  */
-router.post("/", authenticate, validateCreateBookingBody, bookingController.createBooking);
+router.post(
+  "/",
+  authenticate,
+  idempotencyMiddleware("booking-create"),
+  validateCreateBookingBody,
+  bookingController.createBooking
+);
 
 /**
  * @swagger
@@ -250,7 +257,14 @@ router.patch("/:id/cancel", authenticate, validateCancelBody, bookingController.
  *       409:
  *         description: Đơn đã thanh toán hoặc đã bị hủy
  */
-router.post("/:id/pay", authenticate, validatePayBookingBody, bookingController.payBookingMock);
+router.post(
+  "/:id/pay",
+  authenticate,
+  idempotencyMiddleware("booking-pay"),
+  validateBookingIdParam,
+  validatePayBookingBody,
+  bookingController.payBookingMock
+);
 
 // Admin Booking Management
 const adminBookingRouter = require("express").Router();
