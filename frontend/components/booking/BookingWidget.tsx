@@ -161,6 +161,7 @@ export default function BookingWidget({
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
 
   const activeHoldRef = useRef<BookingHold | null>(null);
+  const createIdempotencyRef = useRef<{ key: string; sig: string } | null>(null);
   useEffect(() => {
     activeHoldRef.current = activeHold;
   }, [activeHold]);
@@ -363,8 +364,19 @@ export default function BookingWidget({
   ]);
 
   const bookingMutation = useMutation({
-    mutationFn: createBooking,
+    mutationFn: (payload: Parameters<typeof createBooking>[0]) => {
+      const sig = JSON.stringify(payload);
+      if (!createIdempotencyRef.current || createIdempotencyRef.current.sig !== sig) {
+        const key =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        createIdempotencyRef.current = { key, sig };
+      }
+      return createBooking(payload, createIdempotencyRef.current.key);
+    },
     onSuccess: (booking) => {
+      createIdempotencyRef.current = null;
       activeHoldRef.current = null;
       setActiveHold(null);
       setRemainingMs(0);
@@ -378,6 +390,9 @@ export default function BookingWidget({
       void queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
     },
     onError: (err) => {
+      if (axios.isAxiosError(err) && err.response) {
+        createIdempotencyRef.current = null;
+      }
       toast.error(getApiErrorMessage(err, "Đặt sân thất bại, vui lòng thử lại"));
       if (axios.isAxiosError(err) && err.response?.status === 409) {
         activeHoldRef.current = null;
