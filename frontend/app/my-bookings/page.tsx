@@ -72,6 +72,7 @@ function splitDateBadge(ymd: string): { day: string; month: string } {
 export default function MyBookingsPage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const hasHydrated = useAuthStore((s) => s.hasHydrated);
 
   const [statusTab, setStatusTab] = useState<StatusTab>("ALL");
   const [page, setPage] = useState<number>(1);
@@ -82,10 +83,10 @@ export default function MyBookingsPage() {
   const queryKey = ["my-bookings", user?._id ?? "guest", statusTab, page] as const;
 
   useEffect(() => {
-    if (!user?._id) {
+    if (hasHydrated && !user?._id) {
       queryClient.removeQueries({ queryKey: ["my-bookings"] });
     }
-  }, [user?._id, queryClient]);
+  }, [hasHydrated, user?._id, queryClient]);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey,
@@ -95,7 +96,7 @@ export default function MyBookingsPage() {
         page,
         limit: PAGE_LIMIT,
       }),
-    enabled: Boolean(user),
+    enabled: Boolean(hasHydrated && user?._id),
     staleTime: 15_000,
   });
 
@@ -182,6 +183,22 @@ export default function MyBookingsPage() {
       listBookings: bookings.filter((_, i) => i !== activeIdx),
     };
   }, [bookings, page, statusTab]);
+
+  if (!hasHydrated) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-80" />
+        </div>
+        <div className="space-y-3">
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return (
