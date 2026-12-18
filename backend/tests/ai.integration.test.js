@@ -369,19 +369,105 @@ describe("AI Booking Assistant (parser + service + /api/ai/assistant)", () => {
       fetchFn: /** @type {any} */ (fetchSpy),
     });
 
-    // Request 1 hits 429 -> immediately falls back to smart-local without chaining retry in same turn
+    // Request 1 hits 429 -> immediately retries AI_FALLBACK_MODEL in same request and returns mode="llm"
     const r1 = await svc.handleMessage({ message: `Tìm sân ngày ${targetDate} 18h-20h` });
-    expect(r1.mode).toBe("smart-local");
+    expect(r1.mode).toBe("llm");
+    expect(r1.reply).toContain("Fallback model");
     expect(r1.recommendations.length).toBe(1);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-
-    // Request 2 within 60s routes straight to AI_FALLBACK_MODEL
-    clockMs += 5000;
-    const r2 = await svc.handleMessage({ message: `Tìm sân ngày ${targetDate} 18h-20h` });
-    expect(r2.mode).toBe("llm");
-    expect(r2.reply).toContain("Fallback model");
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const secondBody = JSON.parse(/** @type {any} */ (fetchSpy.mock.calls[1][1]).body);
     expect(secondBody.model).toBe("gemini-3.6-flash");
+
+    // Request 2 within 60s routes straight to AI_FALLBACK_MODEL while primary is cooled down
+    clockMs += 5000;
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                inScope: true,
+                reply: "Tiếp tục dùng fallback model.",
+              }),
+            },
+          },
+        ],
+      }),
+    });
+    const r2 = await svc.handleMessage({ message: `Tìm sân ngày ${targetDate} 18h-20h` });
+    expect(r2.mode).toBe("llm");
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const thirdBody = JSON.parse(/** @type {any} */ (fetchSpy.mock.calls[2][1]).body);
+    expect(thirdBody.model).toBe("gemini-3.6-flash");
+  });
+
+  it("retries AI_FALLBACK_MODEL when primary returns 503 and safely inherits validated lastIntent across turns", async () => {
+    const { court } = await seedCourtFixture();
+    const targetDate = futureVnDate(3);
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  inScope: true,
+                  reply: "Fallback 503 thành công.",
+                }),
+              },
+            },
+          ],
+        }),
+      });
+
+    const svc = createAiAssistantService({
+      envFn: () => ({
+        AI_API_KEY: "secret-key-never-echoed",
+        AI_MODEL: "gemini-3.5-flash-lite",
+        AI_FALLBACK_MODEL: "gemini-flash-lite-latest",
+        AI_DEBUG_LOG: "true",
+      }),
+      fetchFn: /** @type {any} */ (fetchSpy),
+    });
+
+    const turn1 = await svc.handleMessage({
+      message: `Tìm sân ngày ${targetDate} 18h-20h`,
+    });
+    expect(turn1.mode).toBe("llm");
+    expect(turn1.reply).toBe("Fallback 503 thành công.");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(turn1)).not.toContain("secret-key-never-echoed");
+
+    // Turn 2: user asks "Thêm 2 vợt" with validated lastIntent -> inherits date & 18:00-20:00 + 2 rackets (50,000đ)
+    const localOnlySvc = createAiAssistantService({ envFn: () => ({ AI_API_KEY: "" }) });
+    const turn2 = await localOnlySvc.handleMessage({
+      message: "Thêm 2 vợt",
+      context: {
+        lastIntent: {
+          date: targetDate,
+          startTime: "18:00",
+          durationHours: 2,
+          keyword: "",
+          surfaceType: "THAM_PVC",
+        },
+      },
+    });
+    expect(turn2.recommendations.length).toBe(1);
+    const rec = /** @type {any} */ (turn2.recommendations[0]);
+    expect(rec.courtId).toBe(court._id.toString());
+    expect(rec.date).toBe(targetDate);
+    expect(rec.startTime).toBe("18:00");
+    expect(rec.endTime).toBe("20:00");
+    expect(rec.extras.racketCount).toBe(2);
+    expect(rec.quote.extrasTotal).toBe(50000);
   });
 });

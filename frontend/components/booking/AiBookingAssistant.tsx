@@ -14,11 +14,14 @@ import {
   MapPin,
   RotateCcw,
   Send,
+  ShieldAlert,
   Sparkles,
   Timer,
+  X,
 } from "lucide-react";
 import type {
   AiBookingSummary,
+  AiIntentContext,
   AiRecommendation,
   Booking,
   BookingHold,
@@ -69,11 +72,36 @@ const SURFACE_LABELS: Readonly<Record<SurfaceType, string>> = {
   TIEU_CHUAN: "Tiêu chuẩn",
 };
 
+const HOLD_TOTAL_MS = 5 * 60 * 1000;
+
 const STARTER_PROMPTS = [
   "Tìm sân tối mai 18h-20h",
   "Sân thảm PVC giá rẻ ngày mai + 2 vợt",
+  "Chính sách hủy sân & giảm giá",
   "Xem lịch đặt sân của tôi",
 ] as const;
+
+const toIntentContext = (
+  intent: {
+    date: string;
+    startTime: string;
+    durationHours: number;
+    keyword: string;
+    surfaceType: SurfaceType | null;
+    maxPrice: number | null;
+    racketCount: number;
+    shuttlecockTubes: number;
+  }
+): AiIntentContext => ({
+  date: intent.date,
+  startTime: intent.startTime,
+  durationHours: intent.durationHours,
+  keyword: intent.keyword || undefined,
+  surfaceType: intent.surfaceType ?? undefined,
+  maxPrice: intent.maxPrice ?? undefined,
+  racketCount: intent.racketCount,
+  shuttlecockTubes: intent.shuttlecockTubes,
+});
 
 export default function AiBookingAssistant() {
   const pathname = usePathname();
@@ -85,6 +113,7 @@ export default function AiBookingAssistant() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [lastIntent, setLastIntent] = useState<AiIntentContext | null>(null);
 
   const [activeHold, setActiveHold] = useState<BookingHold | null>(null);
   const [holdRemainingMs, setHoldRemainingMs] = useState(0);
@@ -99,6 +128,7 @@ export default function AiBookingAssistant() {
   const [vietQrOpen, setVietQrOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -108,7 +138,7 @@ export default function AiBookingAssistant() {
     if (!activeHold) return;
     const targetMs = Date.parse(activeHold.expiresAt);
     const timer = window.setInterval(() => {
-      const left = Math.max(0, targetMs - Date.now());
+      const left = Math.min(HOLD_TOTAL_MS, Math.max(0, targetMs - Date.now()));
       setHoldRemainingMs(left);
       if (left === 0) {
         setActiveHold(null);
@@ -151,7 +181,18 @@ export default function AiBookingAssistant() {
     try {
       const data = await askAiBookingAssistant({
         message: text,
+        context: lastIntent ? { lastIntent } : undefined,
       });
+
+      if (
+        data.mode !== "guard-blocked" &&
+        data.intent &&
+        (data.intent.action === "search" ||
+          data.intent.action === "quote" ||
+          data.intent.action === "book_draft")
+      ) {
+        setLastIntent(toIntentContext(data.intent));
+      }
 
       const assistantMsg: ChatMessageItem = {
         id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -213,7 +254,7 @@ export default function AiBookingAssistant() {
         endTime: rec.endTime,
       });
       setActiveHold(hold);
-      setHoldRemainingMs(Math.max(0, Date.parse(hold.expiresAt) - Date.now()));
+      setHoldRemainingMs(Math.min(HOLD_TOTAL_MS, Math.max(0, Date.parse(hold.expiresAt) - Date.now())));
       void queryClient.invalidateQueries({ queryKey: ["court-slots", rec.courtId, rec.date] });
       toast.success("Đã giữ chỗ 5 phút");
     } catch (err) {
@@ -287,14 +328,24 @@ export default function AiBookingAssistant() {
 
   const handleResetChat = () => {
     setMessages([]);
+    setLastIntent(null);
     setDraftKey(null);
+  };
+
+  const handleSheetOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) {
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+      }, 80);
+    }
   };
 
   return (
     <>
       <Button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => handleSheetOpenChange(true)}
         data-testid="ai-assistant-trigger"
         className="fixed bottom-5 right-5 z-40 h-11 gap-2 rounded-full bg-emerald-600 px-4 text-sm font-medium text-white shadow-lg shadow-emerald-900/20 hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
       >
@@ -302,7 +353,7 @@ export default function AiBookingAssistant() {
         <span>Trợ lý AI</span>
       </Button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={open} onOpenChange={handleSheetOpenChange}>
         <SheetContent
           side="right"
           className="flex w-full flex-col gap-0 p-0 sm:max-w-md"
@@ -373,17 +424,31 @@ export default function AiBookingAssistant() {
                       "max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
                       msg.role === "user"
                         ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
-                        : "border border-slate-200 bg-white text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        : msg.mode === "guard-blocked"
+                          ? "border border-amber-200 bg-amber-50/70 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100"
+                          : "border border-slate-200 bg-white text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                     )}
                   >
                     <p className="whitespace-pre-line">{msg.content}</p>
                     {msg.mode && msg.role === "assistant" && (
-                      <div className="mt-1.5 text-[11px] text-slate-400">
-                        {msg.mode === "llm"
-                          ? "Gemini AI · Dữ liệu thật"
-                          : msg.mode === "guard-blocked"
-                            ? "Bảo vệ phạm vi BooBad"
-                            : "Tìm sân thông minh · Dữ liệu thật"}
+                      <div
+                        className={cn(
+                          "mt-1.5 flex items-center gap-1 text-[11px]",
+                          msg.mode === "guard-blocked"
+                            ? "text-amber-700 dark:text-amber-300"
+                            : "text-slate-400"
+                        )}
+                      >
+                        {msg.mode === "guard-blocked" ? (
+                          <>
+                            <ShieldAlert className="size-3 shrink-0" />
+                            <span>Bảo vệ phạm vi BooBad</span>
+                          </>
+                        ) : msg.mode === "llm" ? (
+                          "Gemini AI · Dữ liệu thật"
+                        ) : (
+                          "Tìm sân thông minh · Dữ liệu thật"
+                        )}
                       </div>
                     )}
                   </div>
@@ -445,10 +510,16 @@ export default function AiBookingAssistant() {
                             </div>
 
                             {(rec.extras.racketCount > 0 || rec.extras.shuttlecockTubes > 0) && (
-                              <div className="mt-1.5 text-[11px] text-slate-500">
-                                Phụ kiện: {rec.extras.racketCount > 0 ? `${rec.extras.racketCount} vợt` : ""}
-                                {rec.extras.racketCount > 0 && rec.extras.shuttlecockTubes > 0 ? " · " : ""}
-                                {rec.extras.shuttlecockTubes > 0 ? `${rec.extras.shuttlecockTubes} ống cầu` : ""}
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                                <span>
+                                  Phụ kiện: {rec.extras.racketCount > 0 ? `${rec.extras.racketCount} vợt` : ""}
+                                  {rec.extras.racketCount > 0 && rec.extras.shuttlecockTubes > 0 ? " · " : ""}
+                                  {rec.extras.shuttlecockTubes > 0 ? `${rec.extras.shuttlecockTubes} ống cầu` : ""}
+                                </span>
+                                <span className="font-mono">
+                                  Sân {formatVnd(rec.quote.courtPrice - rec.quote.discountAmount)} + PK{" "}
+                                  {formatVnd(rec.quote.extrasTotal)}
+                                </span>
                               </div>
                             )}
 
@@ -607,6 +678,32 @@ export default function AiBookingAssistant() {
             <div ref={bottomRef} />
           </div>
 
+          {lastIntent && (
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
+              <span className="truncate">
+                Đang nhớ:{" "}
+                {[
+                  lastIntent.date ? formatDateVN(lastIntent.date) : null,
+                  lastIntent.startTime
+                    ? `${lastIntent.startTime} (${lastIntent.durationHours ?? 2}h)`
+                    : null,
+                  lastIntent.surfaceType ? SURFACE_LABELS[lastIntent.surfaceType] : null,
+                  lastIntent.keyword || null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLastIntent(null)}
+                aria-label="Xóa ngữ cảnh đang nhớ"
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -615,6 +712,7 @@ export default function AiBookingAssistant() {
             className="flex items-center gap-2 border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950"
           >
             <Input
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="VD: Tìm sân thảm PVC tối mai 18h-20h + 2 vợt..."

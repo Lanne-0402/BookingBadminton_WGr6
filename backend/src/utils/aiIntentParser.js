@@ -272,7 +272,7 @@ const extractKeyword = (rawMessage) => {
     .replace(/\b\d{1,2}\s*(?:h|g|:00)\b/g, " ")
     .replace(/\b[1-4]\s*(?:gio|tieng)\b/g, " ")
     .replace(
-      /\b(tim|kiem|goi y|de xuat|chon|dat|giu cho|book|bao gia|tinh tien|het bao nhieu|gia bao nhieu|gia re|re nhat|tiet kiem|cho toi|giup toi|dum toi|voi|va|co|khong|nao|trong|con trong|gio cao diem|cao diem|hom nay|ngay mai|ngay mot|ngay kia|mai|sang|trua|chieu|toi|dem|nay|thu [2-7]|chu nhat|cn|luc|tu|vao|den|tham pvc|san go|tieu chuan|pvc|tham|go|san cau long|cau long|cum san|cum|san|o|tai|khu vuc|quan|phuong|muon|can|loai|mat|duoc|khong|a|nha|nhe|gi|them|thue)\b/g,
+      /\b(tim|kiem|goi y|de xuat|chon|dat|giu cho|book|bao gia|tinh tien|het bao nhieu|gia bao nhieu|gia re|re nhat|tiet kiem|cho toi|giup toi|dum toi|voi|va|co|khong|nao|trong|con trong|gio cao diem|cao diem|hom nay|ngay mai|ngay mot|ngay kia|mai|sang|trua|chieu|toi|dem|nay|thu [2-7]|chu nhat|cn|luc|tu|vao|den|tham pvc|san go|tieu chuan|pvc|tham|go|san cau long|cau long|cum san|cum|san|o|tai|khu vuc|quan|phuong|muon|can|loai|mat|duoc|khong|a|nha|nhe|gi|them|thue|hon|nua)\b/g,
       " "
     )
     .replace(/[^\p{L}\p{N}\s]/gu, " ")

@@ -39,6 +39,45 @@ const validateAiChatBody = [
     .isString()
     .custom((val) => isValidCalendarDate(val))
     .withMessage("context.date phải đúng định dạng YYYY-MM-DD"),
+  body("context.lastIntent")
+    .optional()
+    .isObject()
+    .withMessage("context.lastIntent phải là đối tượng hợp lệ"),
+  body("context.lastIntent.date")
+    .optional({ values: "falsy" })
+    .isString()
+    .custom((val) => isValidCalendarDate(val))
+    .withMessage("context.lastIntent.date không hợp lệ"),
+  body("context.lastIntent.startTime")
+    .optional({ values: "falsy" })
+    .isString()
+    .matches(/^\d{2}:00$/)
+    .withMessage("context.lastIntent.startTime không hợp lệ"),
+  body("context.lastIntent.durationHours")
+    .optional({ values: "falsy" })
+    .isInt({ min: 1, max: 4 })
+    .withMessage("context.lastIntent.durationHours phải từ 1 đến 4"),
+  body("context.lastIntent.keyword")
+    .optional({ values: "falsy" })
+    .isString()
+    .isLength({ max: 80 })
+    .withMessage("context.lastIntent.keyword tối đa 80 ký tự"),
+  body("context.lastIntent.surfaceType")
+    .optional({ values: "falsy" })
+    .isIn(["THAM_PVC", "SAN_GO", "TIEU_CHUAN"])
+    .withMessage("context.lastIntent.surfaceType không hợp lệ"),
+  body("context.lastIntent.maxPrice")
+    .optional({ values: "falsy" })
+    .isInt({ min: 10000, max: 10000000 })
+    .withMessage("context.lastIntent.maxPrice không hợp lệ"),
+  body("context.lastIntent.racketCount")
+    .optional({ values: "falsy" })
+    .isInt({ min: 0, max: 10 })
+    .withMessage("context.lastIntent.racketCount phải từ 0 đến 10"),
+  body("context.lastIntent.shuttlecockTubes")
+    .optional({ values: "falsy" })
+    .isInt({ min: 0, max: 10 })
+    .withMessage("context.lastIntent.shuttlecockTubes phải từ 0 đến 10"),
   handleValidation,
 ];
 
