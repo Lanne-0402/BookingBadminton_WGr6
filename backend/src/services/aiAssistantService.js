@@ -8,6 +8,7 @@ const { getTodayDateVN, addDaysVN, isWithinAdvanceWindow } = require("../utils/t
 const {
   APPROVED_FAQ_ANSWERS,
   classifyScope,
+  normalizeVietnamese,
   parseVietnameseBookingIntent,
 } = require("../utils/aiIntentParser");
 const { logEvent } = require("../utils/logger");
@@ -205,28 +206,25 @@ const createAiAssistantService = (options = {}) => {
   const modelCooldownUntil = new Map();
 
   /**
-   * Select primary or fallback model respecting 429 cooldown windows (single attempt per turn).
+   * Return available primary and fallback models respecting 429 cooldown windows.
    * @param {NodeJS.ProcessEnv} env
    * @param {number} nowMs
-   * @returns {string | null}
+   * @returns {string[]}
    */
-  const pickAvailableModel = (env, nowMs) => {
+  const getAvailableModels = (env, nowMs) => {
     const primary = (env.AI_MODEL || DEFAULT_AI_MODEL).trim();
     const fallback = (env.AI_FALLBACK_MODEL || "").trim();
     const candidates = fallback && fallback !== primary ? [primary, fallback] : [primary];
 
-    for (const model of candidates) {
+    return candidates.filter((model) => {
       const until = modelCooldownUntil.get(model) || 0;
-      if (nowMs >= until) {
-        return model;
-      }
-    }
-    return null;
+      return nowMs >= until;
+    });
   };
 
   /**
    * Optional OpenAI-compatible Gemini Flash phrasing strictly grounded to real tool outputs.
-   * Never sends client history or PII; validates JSON output and fails open to `smart-local`.
+   * Never sends client history or PII; validates JSON output, retries fallback model on 429/5xx/network, and fails open to `smart-local`.
    * @param {{
    *   message: string,
    *   fallbackReply: string,
@@ -242,8 +240,8 @@ const createAiAssistantService = (options = {}) => {
     }
 
     const nowMs = getNow();
-    const selectedModel = pickAvailableModel(env, nowMs);
-    if (!selectedModel) {
+    const availableModels = getAvailableModels(env, nowMs);
+    if (availableModels.length === 0) {
       return { reply: fallbackReply, mode: "smart-local" };
     }
 
@@ -253,93 +251,136 @@ const createAiAssistantService = (options = {}) => {
       Number.isFinite(rawTimeout) && rawTimeout >= 1000 && rawTimeout <= 15000
         ? rawTimeout
         : DEFAULT_AI_TIMEOUT_MS;
+    const debugLog = String(env.AI_DEBUG_LOG || "").toLowerCase() === "true";
 
+    const cleanQuery = sanitizeUntrustedQuery(message);
     const userPayload = [
-      `<untrusted_user_query>\n${sanitizeUntrustedQuery(message)}\n</untrusted_user_query>`,
+      `<untrusted_user_query>\n${cleanQuery}\n</untrusted_user_query>`,
       `<grounded_boobad_data>\n${JSON.stringify(groundedData)}\n</grounded_boobad_data>`,
     ].join("\n\n");
 
-    const startedAt = Date.now();
-    try {
-      const response = await fetchFn(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: selectedModel,
-          temperature: 0.2,
-          max_tokens: 180,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: IMMUTABLE_PREPROMPT },
-            { role: "user", content: userPayload },
-          ],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+    for (const selectedModel of availableModels) {
+      const startedAt = Date.now();
+      try {
+        const response = await fetchFn(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: selectedModel,
+            temperature: 0.2,
+            max_tokens: 180,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: IMMUTABLE_PREPROMPT },
+              { role: "user", content: userPayload },
+            ],
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
 
-      const latencyMs = Date.now() - startedAt;
+        const latencyMs = Date.now() - startedAt;
 
-      if (response.status === 429) {
-        const retryHeader = response.headers?.get?.("retry-after");
-        const parsedRetry = retryHeader ? Number(retryHeader) : NaN;
-        const retrySec = Number.isFinite(parsedRetry)
-          ? Math.min(300, Math.max(5, Math.ceil(parsedRetry)))
-          : 60;
-        modelCooldownUntil.set(selectedModel, getNow() + retrySec * 1000);
-        logEvent("warn", "ai.llm_cooldown", {
+        if (response.status === 429) {
+          const retryHeader = response.headers?.get?.("retry-after");
+          const parsedRetry = retryHeader ? Number(retryHeader) : NaN;
+          const retrySec = Number.isFinite(parsedRetry)
+            ? Math.min(300, Math.max(5, Math.ceil(parsedRetry)))
+            : 60;
+          modelCooldownUntil.set(selectedModel, getNow() + retrySec * 1000);
+          logEvent("warn", "ai.llm_cooldown", {
+            model: selectedModel,
+            status: 429,
+            retryAfterSec: retrySec,
+            latencyMs,
+          });
+          continue;
+        }
+
+        if (!response.ok) {
+          logEvent("warn", "ai.llm_fallback", {
+            reason: "http_error",
+            status: response.status,
+            model: selectedModel,
+            latencyMs,
+          });
+          if (response.status >= 500) {
+            continue;
+          }
+          break;
+        }
+
+        const json = /** @type {any} */ (await response.json());
+        const choice = json?.choices?.[0];
+        const rawContent = choice?.message?.content;
+        const verdict = validateLlmOutput(rawContent, choice?.finish_reason);
+        if (verdict.ok) {
+          if (debugLog) {
+            logEvent("info", "ai.debug_turn", {
+              message: cleanQuery,
+              model: selectedModel,
+              status: response.status,
+              mode: "llm",
+              latencyMs,
+              rawContent: String(rawContent || "").slice(0, 400),
+              reply: verdict.reply,
+            });
+          }
+          return { reply: verdict.reply, mode: "llm" };
+        }
+
+        logEvent("warn", "ai.llm_output_rejected", {
+          reason: verdict.reason,
           model: selectedModel,
-          status: 429,
-          retryAfterSec: retrySec,
           latencyMs,
         });
-        return { reply: fallbackReply, mode: "smart-local" };
-      }
-
-      if (!response.ok) {
+        if (verdict.outOfScope) {
+          return {
+            reply: fallbackReply,
+            mode: "smart-local",
+            outOfScope: true,
+          };
+        }
+      } catch {
         logEvent("warn", "ai.llm_fallback", {
-          reason: "http_error",
-          status: response.status,
+          reason: "request_failed",
           model: selectedModel,
-          latencyMs,
+          latencyMs: Date.now() - startedAt,
         });
-        return { reply: fallbackReply, mode: "smart-local" };
       }
-
-      const json = /** @type {any} */ (await response.json());
-      const choice = json?.choices?.[0];
-      const verdict = validateLlmOutput(choice?.message?.content, choice?.finish_reason);
-      if (verdict.ok) {
-        return { reply: verdict.reply, mode: "llm" };
-      }
-
-      logEvent("warn", "ai.llm_output_rejected", {
-        reason: verdict.reason,
-        model: selectedModel,
-        latencyMs,
-      });
-      return {
-        reply: fallbackReply,
-        mode: "smart-local",
-        outOfScope: Boolean(verdict.outOfScope),
-      };
-    } catch {
-      logEvent("warn", "ai.llm_fallback", {
-        reason: "request_failed",
-        model: selectedModel,
-        latencyMs: Date.now() - startedAt,
-      });
-      return { reply: fallbackReply, mode: "smart-local" };
     }
+
+    if (debugLog) {
+      logEvent("info", "ai.debug_turn", {
+        message: cleanQuery,
+        model: availableModels.join("->"),
+        mode: "smart-local",
+        reply: fallbackReply,
+      });
+    }
+    return { reply: fallbackReply, mode: "smart-local" };
   };
 
   /**
    * @param {{
    *   message: string,
    *   history?: Array<{ role: "user" | "assistant", content: string }>,
-   *   context?: { courtId?: string, date?: string },
+   *   context?: {
+   *     courtId?: string,
+   *     date?: string,
+   *     lastIntent?: {
+   *       date?: string,
+   *       startTime?: string,
+   *       durationHours?: number,
+   *       keyword?: string,
+   *       surfaceType?: "THAM_PVC" | "SAN_GO" | "TIEU_CHUAN" | null,
+   *       maxPrice?: number | null,
+   *       racketCount?: number,
+   *       shuttlecockTubes?: number
+   *     }
+   *   },
    *   userId?: string
    * }} params
    */
@@ -390,6 +431,73 @@ const createAiAssistantService = (options = {}) => {
       isWithinAdvanceWindow(context.date, nowMs)
     ) {
       intent.date = context.date;
+    }
+
+    // Inherit validated structured filters from previous turn without ever forwarding raw chat text
+    const lastIntent = context?.lastIntent;
+    if (
+      lastIntent &&
+      typeof lastIntent === "object" &&
+      (intent.action === "search" || intent.action === "quote" || intent.action === "book_draft")
+    ) {
+      const normMsg = normalizeVietnamese(message);
+      if (
+        !intent.dateExplicit &&
+        typeof lastIntent.date === "string" &&
+        isWithinAdvanceWindow(lastIntent.date, nowMs)
+      ) {
+        intent.date = lastIntent.date;
+      }
+      if (
+        !intent.timeExplicit &&
+        typeof lastIntent.startTime === "string" &&
+        /^\d{2}:00$/.test(lastIntent.startTime)
+      ) {
+        const startH = parseHour(lastIntent.startTime);
+        const rawDur = Number(lastIntent.durationHours);
+        const safeDur =
+          Number.isInteger(rawDur) && rawDur >= 1 && rawDur <= 4
+            ? rawDur
+            : intent.durationHours;
+        const endH = Math.min(23, startH + safeDur);
+        intent.startTime = `${String(startH).padStart(2, "0")}:00`;
+        intent.endTime = `${String(endH).padStart(2, "0")}:00`;
+        intent.durationHours = Math.max(1, endH - startH);
+      }
+      if (!intent.keyword && typeof lastIntent.keyword === "string" && lastIntent.keyword.trim()) {
+        intent.keyword = lastIntent.keyword.trim().slice(0, 80);
+      }
+      if (
+        !intent.surfaceType &&
+        (lastIntent.surfaceType === "THAM_PVC" ||
+          lastIntent.surfaceType === "SAN_GO" ||
+          lastIntent.surfaceType === "TIEU_CHUAN")
+      ) {
+        intent.surfaceType = lastIntent.surfaceType;
+      }
+      if (
+        !intent.maxPrice &&
+        lastIntent.maxPrice !== null &&
+        lastIntent.maxPrice !== undefined &&
+        Number.isFinite(Number(lastIntent.maxPrice)) &&
+        Number(lastIntent.maxPrice) >= 10000
+      ) {
+        intent.maxPrice = Number(lastIntent.maxPrice);
+      }
+      if (
+        intent.racketCount === 0 &&
+        Number(lastIntent.racketCount) > 0 &&
+        !/\b(khong\s+thue|bo\s+vot|0\s+vot)\b/.test(normMsg)
+      ) {
+        intent.racketCount = Math.min(10, Math.max(0, Number(lastIntent.racketCount)));
+      }
+      if (
+        intent.shuttlecockTubes === 0 &&
+        Number(lastIntent.shuttlecockTubes) > 0 &&
+        !/\b(khong\s+thue|bo\s+cau|0\s+ong)\b/.test(normMsg)
+      ) {
+        intent.shuttlecockTubes = Math.min(10, Math.max(0, Number(lastIntent.shuttlecockTubes)));
+      }
     }
 
     if (intent.action === "help") {

@@ -331,11 +331,26 @@ export interface AiAssistantResponse {
   quickReplies: string[];
 }
 
+export type AiIntentContext = Partial<
+  Pick<
+    AiParsedIntent,
+    | "date"
+    | "startTime"
+    | "durationHours"
+    | "keyword"
+    | "surfaceType"
+    | "maxPrice"
+    | "racketCount"
+    | "shuttlecockTubes"
+  >
+>;
+
 export interface AiChatPayload {
   message: string;
   history?: AiChatTurn[];
   context?: {
     courtId?: string;
     date?: string;
+    lastIntent?: AiIntentContext;
   };
 }
