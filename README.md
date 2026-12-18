@@ -4,14 +4,14 @@
 > **Tech Stack**: Next.js 16 (App Router + Server Actions + TypeScript + Tailwind CSS v4) · Node.js 22 + Express 5 · MongoDB Atlas (Mongoose + Transactions) · JWT Access/Refresh Rotation · SSE Realtime · TanStack Query · Zustand · React Hook Form + Zod · Cloudinary · Recharts · Swagger UI · Docker Compose
 
 ### Tính Năng Nổi Bật & Công Nghệ Đáp Ứng Yêu Cầu Học Phần
-- **Rendering Strategy (3/3)**: **SSR** (`/courts` lọc/tìm kiếm realtime), **ISR** (`/courts/[slug]` `revalidate: 300` + `generateMetadata`), **SSG** (`/login`, `/register`, `/favorites`, `/profile`).
-- **Next.js Server Actions**: Thanh toán VietQR & tự động `revalidatePath` (`/my-bookings`, `/admin/bookings`, `/admin/stats`).
+- **Rendering Strategy (3/3)**: **SSR** (`/courts` lọc/tìm kiếm không dấu realtime), **ISR** (`/` & `/courts/[slug]` `revalidate: 300` + `generateMetadata` + `/sitemap.xml`), **SSG** (`/login`, `/register`, `/favorites`, `/profile`).
+- **Next.js Server Actions**: Thanh toán VietQR, hủy lịch & duyệt đơn Admin kèm tự động `revalidatePath` (`/my-bookings`, `/admin/bookings`, `/admin/stats`).
 - **4 Tính Năng Nâng Cao**:
-  1. **Realtime SSE (`text/event-stream`)**: Cập nhật trạng thái khung giờ trống tức thời giữa nhiều người dùng.
-  2. **Upload Ảnh Cloudinary**: Quản trị viên tải nhiều ảnh sân trực tiếp qua Multer + Cloudinary.
-  3. **Thanh Toán Giả Lập VietQR**: Sinh mã QR chuyển khoản + đối chiếu xác nhận đơn đặt.
-  4. **Xuất Hóa Đơn PDF (A4) & Báo Cáo CSV**: In phiếu đặt sân A4 và xuất danh sách đơn an toàn chống CSV Formula Injection.
-- **Kiểm Thử & Bảo Mật**: 56+ Vitest tests (gồm stress test chống đặt trùng đồng thời), Auth tests, Playwright E2E, Rate Limiting, Refresh Token Rotation & Reuse Detection.
+  1. **Realtime SSE (`text/event-stream`)**: Cập nhật trạng thái khung giờ trống tức thời theo `courtId` giữa nhiều người dùng.
+  2. **Upload Ảnh Cloudinary**: Quản trị viên tải nhiều ảnh sân trực tiếp qua Multer v2 (kiểm tra magic bytes) + Cloudinary.
+  3. **Thanh Toán Giả Lập VietQR & Chống Trùng Lặp**: Sinh mã QR chuyển khoản, tự hủy đơn `PENDING` quá hạn 15 phút và bảo vệ gửi trùng bằng `Idempotency-Key`.
+  4. **Xuất Hóa Đơn PDF (A4) & Báo Cáo CSV**: In phiếu đặt sân A4 và xuất danh sách/thống kê an toàn chống CSV Formula Injection.
+- **Kiểm Thử & Bảo Mật**: **79 Vitest tests** (gồm stress test 10 request đặt trùng, Idempotency-Key, Cloudinary upload & Catalog CRUD), 3 Auth tests, **4 Playwright E2E specs**, Rate Limiting, Refresh Token Rotation & Reuse Detection, và xác thực JWT HS256 bằng `jose` trong `frontend/proxy.ts`.
 
 ### Đường Dẫn Live Demo
 - **Frontend (Vercel)**: https://boobad.vercel.app
@@ -44,8 +44,8 @@ BookingBadminton_WGr6/
 │       ├── app.js                   # Express app, CORS, Helmet, Morgan, Swagger, Routes
 │       ├── seed.js                  # Script tạo dữ liệu mẫu (npm run seed)
 │       ├── config/db.js             # Kết nối MongoDB Atlas
-│       ├── models/                  # 4 Mongoose Schemas (User, Facility, Court, Booking)
-│       ├── middlewares/             # auth.js (JWT), validate.js, errorHandler.js
+│       ├── models/                  # 5 Mongoose Schemas (User, Facility, Court, Booking, Counter)
+│       ├── middlewares/             # auth.js (JWT), rateLimiter.js, idempotency.js, upload.js, errorHandler.js
 │       ├── utils/priceHelper.js     # Tính giá giờ thường/cao điểm, giảm giá, phụ kiện
 │       ├── swagger/swagger.js       # Cấu hình OpenAPI 3.0 (/api-docs)
 │       ├── routes/                  # authRoutes, facilityRoutes, courtRoutes, bookingRoutes, statsRoutes
@@ -107,7 +107,7 @@ docker compose up --build
 
 ### Chạy Kiểm Thử Tự Động
 ```bash
-# Backend: Typecheck + ESLint + Vitest (66+ tests) + Auth tests
+# Backend: Typecheck + ESLint + Vitest (79 tests) + Auth tests (3 suites)
 cd backend
 npm run verify
 npm run test:auth
