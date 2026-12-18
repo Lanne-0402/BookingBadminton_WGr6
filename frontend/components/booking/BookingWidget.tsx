@@ -304,7 +304,7 @@ export default function BookingWidget({
         void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
         return;
       }
-      setRemainingMs(diff);
+      setRemainingMs(Math.min(HOLD_TOTAL_MS, diff));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeHold, courtId, queryClient, selectedDate]);
@@ -314,7 +314,7 @@ export default function BookingWidget({
     onSuccess: (hold) => {
       setActiveHold(hold);
       setHoldDismissed(false);
-      setRemainingMs(Math.max(0, Date.parse(hold.expiresAt) - Date.now()));
+      setRemainingMs(Math.min(HOLD_TOTAL_MS, Math.max(0, Date.parse(hold.expiresAt) - Date.now())));
       void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
     },
     onError: (err) => {
