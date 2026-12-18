@@ -74,7 +74,10 @@ export async function releaseSlotHold(holdId: string): Promise<ReleaseSlotHoldRe
   return data.data;
 }
 
-export async function createBooking(payload: CreateBookingPayload): Promise<Booking> {
+export async function createBooking(
+  payload: CreateBookingPayload,
+  idempotencyKey?: string
+): Promise<Booking> {
   const body: CreateBookingPayload = {
     courtId: payload.courtId,
     date: payload.date,
@@ -90,7 +93,11 @@ export async function createBooking(payload: CreateBookingPayload): Promise<Book
     ...(payload.holdId?.trim() ? { holdId: payload.holdId.trim() } : {}),
   };
 
-  const { data } = await api.post<ApiResponse<Booking>>("/bookings", body);
+  const { data } = await api.post<ApiResponse<Booking>>(
+    "/bookings",
+    body,
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined
+  );
   return data.data;
 }
 
@@ -173,11 +180,13 @@ export async function getFacilitiesSafe(): Promise<Facility[]> {
 
 export async function payBookingMock(
   id: string,
-  paymentMethod: PaymentMethod = "VIETQR"
+  paymentMethod: PaymentMethod = "VIETQR",
+  idempotencyKey?: string
 ): Promise<Booking> {
   const { data } = await api.post<ApiResponse<Booking>>(
     `/bookings/${encodeURIComponent(id)}/pay`,
-    { paymentMethod }
+    { paymentMethod },
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined
   );
   return data.data;
 }

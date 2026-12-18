@@ -5,6 +5,7 @@ const Booking = require("../src/models/Booking");
 const { createBookingService, PENDING_EXPIRY_MS } = require("../src/services/bookingService");
 const { createSlotLockStore } = require("../src/services/slotLockStore");
 const { createSlotHoldService } = require("../src/services/slotHoldService");
+const { clearIdempotencyStore } = require("../src/middlewares/idempotency");
 const { getTodayDateVN } = require("../src/utils/timeHelper");
 const {
   connectTestDB,
@@ -25,6 +26,7 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
     await connectTestDB();
   });
   beforeEach(async () => {
+    clearIdempotencyStore();
     await clearTestDB();
   });
   afterAll(async () => {
@@ -312,5 +314,91 @@ describe("VietQR Mock Payment & Financial Stats Integration", () => {
     expect(cancelledAfterPay.paymentStatus).toBe("REFUNDED");
     cancelSpy.mockRestore();
     expect(userToken).toBeTruthy();
+  });
+
+  it("supports Idempotency-Key replay on createBooking and payBookingMock while rejecting payload mismatch and invalid keys", async () => {
+    const { court, userToken } = await seedCourtFixture();
+    const date = futureVnDate(5);
+
+    const badKeyRes = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", "bad")
+      .send({
+        courtId: court._id.toString(),
+        date,
+        startTime: "08:00",
+        endTime: "09:00",
+        customerName: "Nguyễn Văn A",
+        customerPhone: "0912345678",
+      });
+    expect(badKeyRes.status).toBe(400);
+
+    const createPayload = {
+      courtId: court._id.toString(),
+      date,
+      startTime: "08:00",
+      endTime: "10:00",
+      customerName: "Nguyễn Văn A",
+      customerPhone: "0912345678",
+    };
+
+    const createKey = "idem-create-20261218-0001";
+    const firstCreate = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", createKey)
+      .send(createPayload);
+    expect(firstCreate.status).toBe(201);
+    expect(firstCreate.headers["idempotency-replayed"]).toBeUndefined();
+
+    // Exact same key + body replays exact 201 payload without creating a second booking
+    const replayCreate = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", createKey)
+      .send(createPayload);
+    expect(replayCreate.status).toBe(201);
+    expect(replayCreate.headers["idempotency-replayed"]).toBe("true");
+    expect(replayCreate.body.data._id).toBe(firstCreate.body.data._id);
+    expect(replayCreate.body.data.bookingCode).toBe(firstCreate.body.data.bookingCode);
+    expect(await Booking.countDocuments()).toBe(1);
+
+    // Reusing same key for a different slot fails fast with 409
+    const mismatchCreate = await request(app)
+      .post("/api/bookings")
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", createKey)
+      .send({ ...createPayload, startTime: "10:00", endTime: "12:00" });
+    expect(mismatchCreate.status).toBe(409);
+
+    const bookingId = firstCreate.body.data._id;
+    const payKey = `pay:${bookingId}`;
+
+    const firstPay = await request(app)
+      .post(`/api/bookings/${bookingId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", payKey)
+      .send({ paymentMethod: "VIETQR" });
+    expect(firstPay.status).toBe(200);
+    expect(firstPay.body.data.paymentStatus).toBe("PAID");
+
+    // Replaying payment with same Idempotency-Key returns 200 with Idempotency-Replayed: true instead of 409
+    const replayPay = await request(app)
+      .post(`/api/bookings/${bookingId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", payKey)
+      .send({ paymentMethod: "VIETQR" });
+    expect(replayPay.status).toBe(200);
+    expect(replayPay.headers["idempotency-replayed"]).toBe("true");
+    expect(replayPay.body.data.paymentRef).toBe(firstPay.body.data.paymentRef);
+
+    // Different Idempotency-Key on already-paid booking still enforces 409 conflict
+    const secondKeyPay = await request(app)
+      .post(`/api/bookings/${bookingId}/pay`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .set("Idempotency-Key", "pay-another-attempt-9999")
+      .send({ paymentMethod: "VIETQR" });
+    expect(secondKeyPay.status).toBe(409);
   });
 });

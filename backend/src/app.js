@@ -27,6 +27,7 @@ app.use(
       ? process.env.ALLOWED_ORIGINS.split(",").map((s) => s.trim())
       : "http://localhost:3000",
     credentials: true,
+    exposedHeaders: ["Idempotency-Replayed"],
   })
 );
 if (process.env.NODE_ENV !== "test") {
