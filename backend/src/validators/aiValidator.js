@@ -12,18 +12,20 @@ const validateAiChatBody = [
     .withMessage("Câu hỏi phải dài từ 1 đến 500 ký tự"),
   body("history")
     .optional()
-    .isArray({ max: 10 })
-    .withMessage("Lịch sử hội thoại tối đa 10 lượt"),
+    .isArray({ max: 6 })
+    .withMessage("Lịch sử hội thoại tối đa 6 lượt"),
+  body("history.*")
+    .isObject()
+    .withMessage("Mỗi lượt hội thoại phải là đối tượng hợp lệ"),
   body("history.*.role")
-    .optional()
     .isIn(["user", "assistant"])
     .withMessage("Vai trò hội thoại chỉ nhận user hoặc assistant"),
   body("history.*.content")
-    .optional()
     .isString()
+    .withMessage("Nội dung hội thoại phải là chuỗi")
     .trim()
     .isLength({ min: 1, max: 500 })
-    .withMessage("Mỗi lượt hội thoại tối đa 500 ký tự"),
+    .withMessage("Mỗi lượt hội thoại phải dài 1–500 ký tự"),
   body("context")
     .optional()
     .isObject()

@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import type {
   AiBookingSummary,
-  AiChatTurn,
   AiRecommendation,
   Booking,
   BookingHold,
@@ -58,7 +57,7 @@ interface ChatMessageItem {
   id: string;
   role: "user" | "assistant";
   content: string;
-  mode?: "llm" | "smart-local";
+  mode?: "llm" | "smart-local" | "guard-blocked";
   recommendations?: AiRecommendation[];
   myBookings?: AiBookingSummary[];
   quickReplies?: string[];
@@ -139,11 +138,6 @@ export default function AiBookingAssistant() {
     const text = rawText.trim();
     if (!text || loading) return;
 
-    const history: AiChatTurn[] = messages.slice(-6).map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
     const userMsg: ChatMessageItem = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -157,7 +151,6 @@ export default function AiBookingAssistant() {
     try {
       const data = await askAiBookingAssistant({
         message: text,
-        history,
       });
 
       const assistantMsg: ChatMessageItem = {
@@ -386,7 +379,11 @@ export default function AiBookingAssistant() {
                     <p className="whitespace-pre-line">{msg.content}</p>
                     {msg.mode && msg.role === "assistant" && (
                       <div className="mt-1.5 text-[11px] text-slate-400">
-                        {msg.mode === "llm" ? "Tổng hợp AI · Dữ liệu thật" : "Tìm sân thông minh · Dữ liệu thật"}
+                        {msg.mode === "llm"
+                          ? "Gemini AI · Dữ liệu thật"
+                          : msg.mode === "guard-blocked"
+                            ? "Bảo vệ phạm vi BooBad"
+                            : "Tìm sân thông minh · Dữ liệu thật"}
                       </div>
                     )}
                   </div>
