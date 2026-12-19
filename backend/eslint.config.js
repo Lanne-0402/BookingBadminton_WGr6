@@ -12,8 +12,10 @@ const TV3_FILES = [
   "src/services/**/*.js",
   "src/controllers/bookingController.js",
   "src/controllers/statsController.js",
+  "src/controllers/aiController.js",
   "src/routes/bookingRoutes.js",
   "src/routes/statsRoutes.js",
+  "src/routes/aiRoutes.js",
   "tests/**/*.js",
 ];
 
@@ -52,7 +54,11 @@ module.exports = [
     },
   },
   {
-    files: ["src/controllers/bookingController.js", "src/controllers/statsController.js"],
+    files: [
+      "src/controllers/bookingController.js",
+      "src/controllers/statsController.js",
+      "src/controllers/aiController.js",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",

@@ -263,3 +263,94 @@ export interface StatsOverview {
   topCourts: TopCourtStat[];
   revenueLast7Days: DailyRevenueStat[];
 }
+
+export interface AiChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AiParsedIntent {
+  action: "search" | "quote" | "book_draft" | "my_bookings" | "help";
+  date: string;
+  dateExplicit: boolean;
+  startTime: string;
+  endTime: string;
+  durationHours: number;
+  timeExplicit: boolean;
+  surfaceType: SurfaceType | null;
+  maxPrice: number | null;
+  sortByPrice: boolean;
+  racketCount: number;
+  shuttlecockTubes: number;
+  keyword: string;
+}
+
+export interface AiRecommendation {
+  courtId: string;
+  courtName: string;
+  courtSlug: string;
+  surfaceType: SurfaceType;
+  facilityName: string;
+  district: string;
+  pricePerHour: number;
+  peakPricePerHour: number;
+  date: string;
+  startTime: string;
+  endTime: string;
+  durationHours: number;
+  requestedMatched: boolean;
+  availableCount: number;
+  holdEnabled: boolean;
+  extras: {
+    racketCount: number;
+    shuttlecockTubes: number;
+  };
+  quote: BookingQuote;
+}
+
+export interface AiBookingSummary {
+  _id: string;
+  bookingCode: string;
+  courtName: string;
+  facilityName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  totalPrice: number;
+  status: BookingStatus;
+  paymentStatus: PaymentStatus;
+}
+
+export interface AiAssistantResponse {
+  reply: string;
+  mode: "llm" | "smart-local" | "guard-blocked";
+  blockedReason?: string;
+  intent: AiParsedIntent | null;
+  recommendations: AiRecommendation[];
+  myBookings: AiBookingSummary[];
+  quickReplies: string[];
+}
+
+export type AiIntentContext = Partial<
+  Pick<
+    AiParsedIntent,
+    | "date"
+    | "startTime"
+    | "durationHours"
+    | "keyword"
+    | "surfaceType"
+    | "maxPrice"
+    | "racketCount"
+    | "shuttlecockTubes"
+  >
+>;
+
+export interface AiChatPayload {
+  message: string;
+  history?: AiChatTurn[];
+  context?: {
+    courtId?: string;
+    date?: string;
+    lastIntent?: AiIntentContext;
+  };
+}
