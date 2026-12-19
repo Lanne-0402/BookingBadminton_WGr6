@@ -470,4 +470,52 @@ describe("AI Booking Assistant (parser + service + /api/ai/assistant)", () => {
     expect(rec.extras.racketCount).toBe(2);
     expect(rec.quote.extrasTotal).toBe(50000);
   });
+
+  it("retries AI_FALLBACK_MODEL when primary model returns HTTP 404", async () => {
+    await seedCourtFixture();
+    const targetDate = futureVnDate(4);
+
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  inScope: true,
+                  reply: "Fallback 404 thành công.",
+                }),
+              },
+            },
+          ],
+        }),
+      });
+
+    const svc = createAiAssistantService({
+      envFn: () => ({
+        AI_API_KEY: "gemini-test-key",
+        AI_MODEL: "gemini-nonexistent-model",
+        AI_FALLBACK_MODEL: "gemini-3.5-flash-lite",
+      }),
+      fetchFn: /** @type {any} */ (fetchSpy),
+    });
+
+    const result = await svc.handleMessage({
+      message: `Tìm sân ngày ${targetDate} 18h-20h`,
+    });
+
+    expect(result.mode).toBe("llm");
+    expect(result.reply).toBe("Fallback 404 thành công.");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(/** @type {any} */ (fetchSpy.mock.calls[1][1]).body);
+    expect(secondBody.model).toBe("gemini-3.5-flash-lite");
+  });
 });
