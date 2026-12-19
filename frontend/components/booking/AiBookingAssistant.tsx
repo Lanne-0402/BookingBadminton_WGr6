@@ -105,6 +105,16 @@ const toIntentContext = (
 
 export default function AiBookingAssistant() {
   const pathname = usePathname();
+  const user = useAuthStore((s) => s.user);
+
+  if (pathname?.startsWith("/admin")) {
+    return null;
+  }
+
+  return <AiBookingAssistantInner key={user?._id ?? "guest"} />;
+}
+
+function AiBookingAssistantInner() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -146,10 +156,6 @@ export default function AiBookingAssistant() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeHold]);
-
-  if (pathname?.startsWith("/admin")) {
-    return null;
-  }
 
   const cardKeyOf = (rec: AiRecommendation) =>
     `${rec.courtId}:${rec.date}:${rec.startTime}:${rec.endTime}`;
