@@ -4,6 +4,7 @@ import QueryProvider from "@/providers/QueryProvider";
 import ThemeProvider from "@/components/layout/ThemeProvider";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
+import AiBookingAssistant from "@/components/booking/AiBookingAssistant";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -57,6 +58,7 @@ export default function RootLayout({
             <Navbar />
             <main className="flex-1">{children}</main>
             <Footer />
+            <AiBookingAssistant />
           </ThemeProvider>
         </QueryProvider>
       </body>
