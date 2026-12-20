@@ -224,7 +224,7 @@ const createAiAssistantService = (options = {}) => {
 
   /**
    * Optional OpenAI-compatible Gemini Flash phrasing strictly grounded to real tool outputs.
-   * Never sends client history or PII; validates JSON output, retries fallback model on 429/5xx/network, and fails open to `smart-local`.
+   * Never sends client history or PII; validates JSON output, retries fallback model on 404/429/5xx/network, and fails open to `smart-local`.
    * @param {{
    *   message: string,
    *   fallbackReply: string,
@@ -306,7 +306,7 @@ const createAiAssistantService = (options = {}) => {
             model: selectedModel,
             latencyMs,
           });
-          if (response.status >= 500) {
+          if (response.status === 404 || response.status >= 500) {
             continue;
           }
           break;
