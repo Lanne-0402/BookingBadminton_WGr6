@@ -389,8 +389,9 @@ const createAiAssistantService = (options = {}) => {
     const today = getTodayDateVN(nowMs);
     const tomorrow = addDaysVN(today, 1);
 
-    // Layer 1: Pre-LLM scope gate & prompt-injection firewall
-    const scope = classifyScope(message);
+    // Layer 1: Pre-LLM scope gate & prompt-injection firewall (context-aware for safe follow-ups)
+    const hasLastIntent = Boolean(context?.lastIntent && typeof context.lastIntent === "object");
+    const scope = classifyScope(message, { hasLastIntent });
     if (!scope.allowed) {
       logEvent("info", "ai.guard_blocked", { reason: scope.reason });
       return {
@@ -453,16 +454,25 @@ const createAiAssistantService = (options = {}) => {
         typeof lastIntent.startTime === "string" &&
         /^\d{2}:00$/.test(lastIntent.startTime)
       ) {
-        const startH = parseHour(lastIntent.startTime);
+        const prevStartH = parseHour(lastIntent.startTime);
         const rawDur = Number(lastIntent.durationHours);
         const safeDur =
           Number.isInteger(rawDur) && rawDur >= 1 && rawDur <= 4
             ? rawDur
             : intent.durationHours;
+        let startH = prevStartH;
+        if (intent.relativeShift === "earlier") {
+          startH = Math.max(5, prevStartH - safeDur);
+        } else if (intent.relativeShift === "later") {
+          startH = Math.min(23 - safeDur, prevStartH + safeDur);
+        }
         const endH = Math.min(23, startH + safeDur);
         intent.startTime = `${String(startH).padStart(2, "0")}:00`;
         intent.endTime = `${String(endH).padStart(2, "0")}:00`;
         intent.durationHours = Math.max(1, endH - startH);
+      }
+      if (intent.relativeShift === "cheaper") {
+        intent.sortByPrice = true;
       }
       if (!intent.keyword && typeof lastIntent.keyword === "string" && lastIntent.keyword.trim()) {
         intent.keyword = lastIntent.keyword.trim().slice(0, 80);
@@ -745,6 +755,15 @@ const createAiAssistantService = (options = {}) => {
         action: intent.action,
         date: intent.date,
         requestedTime: `${intent.startTime}-${intent.endTime}`,
+        relativeShift: intent.relativeShift || null,
+        previousIntent: lastIntent && typeof lastIntent === "object"
+          ? {
+              date: lastIntent.date || null,
+              startTime: lastIntent.startTime || null,
+              durationHours: lastIntent.durationHours || null,
+              surfaceType: lastIntent.surfaceType || null,
+            }
+          : null,
         relaxedFilters,
         recommendations: recommendations.map((r) => ({
           courtName: r.courtName,

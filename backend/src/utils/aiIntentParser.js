@@ -62,17 +62,40 @@ const HELP_GREETING_RE =
 const SHORT_FOLLOWUP_RE =
   /^(?:\d{1,2}\s*(?:h|:00|g)\b|[1-4]\s*(?:gio|tieng)\b|(?:hom\s+nay|ngay\s+mai|ngay\s+mot|toi\s+nay|toi\s+mai|sang|trua|chieu|toi)$|(?:re\s+hon|gia\s+re|them\s+\d+|doi\s+khung\s+gio|doi\s+ngay))/;
 
+const FOLLOWUP_CONTEXT_RE =
+  /\b(som\s+hon|muon\s+hon|tre\s+hon|re\s+hon|tiet\s+kiem\s+hon|thap\s+hon|gia\s+mem\s+hon|dat\s+hon|gan\s+hon|xa\s+qua|lui\s+gio|lui\s+lai|day\s+gio|khung\s+truoc|khung\s+sau|khung\s+khac|san\s+khac|gio\s+khac|con\s+nao|cai\s+nao|con\s+khung|con\s+san|thi\s+sao|the\s+con|con\s+som|con\s+muon|con\s+tre|con\s+re|them\s+\d+|bot\s+\d+|bo\s+vot|bo\s+cau|doi\s+sang|doi\s+gio|doi\s+ngay)\b/;
+
+/**
+ * Detect relative refinement intent compared to a previous turn.
+ * @param {string} normText
+ * @returns {"earlier" | "later" | "cheaper" | null}
+ */
+const detectRelativeShift = (normText) => {
+  if (/\b(som\s+hon|lui\s+gio|lui\s+lai|len\s+som|khung\s+truoc)\b/.test(normText)) {
+    return "earlier";
+  }
+  if (/\b(muon\s+hon|tre\s+hon|day\s+gio|lui\s+sau|khung\s+sau)\b/.test(normText)) {
+    return "later";
+  }
+  if (/\b(re\s+hon|tiet\s+kiem\s+hon|thap\s+hon|it\s+tien\s+hon|gia\s+mem\s+hon)\b/.test(normText)) {
+    return "cheaper";
+  }
+  return null;
+};
+
 /**
  * Layer 1 scope gate & prompt-injection firewall (runs before any DB query or LLM call).
  * @param {string} message
+ * @param {{ hasLastIntent?: boolean }} [options]
  * @returns {{
  *   allowed: boolean,
  *   reason: "injection" | "off_topic" | "faq" | "booking" | "help" | "my_bookings",
  *   faqTopic?: "pricing" | "cancel_policy" | "hold_policy" | "payment"
  * }}
  */
-const classifyScope = (message) => {
+const classifyScope = (message, options = {}) => {
   const normText = normalizeVietnamese(message);
+  const hasLastIntent = Boolean(options?.hasLastIntent);
 
   if (INJECTION_RE.test(normText)) {
     return { allowed: false, reason: "injection" };
@@ -99,7 +122,11 @@ const classifyScope = (message) => {
     return { allowed: true, reason: "faq", faqTopic };
   }
 
-  if (BOOKING_DOMAIN_RE.test(normText) || SHORT_FOLLOWUP_RE.test(normText)) {
+  if (
+    BOOKING_DOMAIN_RE.test(normText) ||
+    SHORT_FOLLOWUP_RE.test(normText) ||
+    (hasLastIntent && FOLLOWUP_CONTEXT_RE.test(normText))
+  ) {
     return { allowed: true, reason: "booking" };
   }
 
@@ -272,7 +299,7 @@ const extractKeyword = (rawMessage) => {
     .replace(/\b\d{1,2}\s*(?:h|g|:00)\b/g, " ")
     .replace(/\b[1-4]\s*(?:gio|tieng)\b/g, " ")
     .replace(
-      /\b(tim|kiem|goi y|de xuat|chon|dat|giu cho|book|bao gia|tinh tien|het bao nhieu|gia bao nhieu|gia re|re nhat|tiet kiem|cho toi|giup toi|dum toi|voi|va|co|khong|nao|trong|con trong|gio cao diem|cao diem|hom nay|ngay mai|ngay mot|ngay kia|mai|sang|trua|chieu|toi|dem|nay|thu [2-7]|chu nhat|cn|luc|tu|vao|den|tham pvc|san go|tieu chuan|pvc|tham|go|san cau long|cau long|cum san|cum|san|o|tai|khu vuc|quan|phuong|muon|can|loai|mat|duoc|khong|a|nha|nhe|gi|them|thue|hon|nua)\b/g,
+      /\b(tim|kiem|goi y|de xuat|chon|dat|giu cho|book|bao gia|tinh tien|het bao nhieu|gia bao nhieu|gia re|re nhat|tiet kiem|cho toi|giup toi|dum toi|voi|va|co|khong|nao|trong|con trong|gio cao diem|cao diem|hom nay|ngay mai|ngay mot|ngay kia|mai|sang|trua|chieu|toi|dem|nay|thu [2-7]|chu nhat|cn|luc|tu|vao|den|tham pvc|san go|tieu chuan|pvc|tham|go|san cau long|cau long|cum san|cum|san|o|tai|khu vuc|quan|phuong|muon|can|loai|mat|duoc|a|nha|nhe|gi|them|thue|hon|nua|som|muon|tre|lui|day|khung|sau|truoc|khac|con|thi|sao|the|cai|mem|thap|it|nhieu|chut|ti)\b/g,
       " "
     )
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -313,11 +340,13 @@ const parseVietnameseBookingIntent = (message, nowMs = Date.now()) => {
       racketCount: 0,
       shuttlecockTubes: 0,
       keyword: "",
+      relativeShift: null,
     };
   }
 
   let { date, dateExplicit } = extractDate(normText, nowMs);
   const timeInfo = extractTimeRange(normText);
+  const relativeShift = detectRelativeShift(normText);
 
   // If user didn't specify a date and target slot today has already started, default to tomorrow
   if (!dateExplicit && isPastSlot(date, timeInfo.startTime, nowMs)) {
@@ -358,6 +387,7 @@ const parseVietnameseBookingIntent = (message, nowMs = Date.now()) => {
     Boolean(surfaceType) ||
     Boolean(maxPrice) ||
     sortByPrice ||
+    Boolean(relativeShift) ||
     racketCount > 0 ||
     shuttlecockTubes > 0 ||
     Boolean(keyword);
@@ -389,12 +419,14 @@ const parseVietnameseBookingIntent = (message, nowMs = Date.now()) => {
     racketCount,
     shuttlecockTubes,
     keyword,
+    relativeShift,
   };
 };
 
 module.exports = {
   APPROVED_FAQ_ANSWERS,
   classifyScope,
+  detectRelativeShift,
   normalizeVietnamese,
   parseVietnameseBookingIntent,
 };

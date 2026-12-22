@@ -5,11 +5,28 @@ const aiController = require("../controllers/aiController");
 const { optionalAuthenticate } = require("../middlewares/optionalAuth");
 const { validateAiChatBody } = require("../validators/aiValidator");
 
-const aiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
+/** @param {any} req */
+const aiRateLimitKey = (req) => (req.user?.id ? `user:${req.user.id}` : req.ip || "unknown");
+
+const aiBurstLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 12,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  keyGenerator: aiRateLimitKey,
+  skip: () => process.env.DISABLE_RATE_LIMIT === "true",
+  message: {
+    success: false,
+    message: "Bạn gửi tin nhắn hơi nhanh, vui lòng chờ vài giây rồi thử lại",
+  },
+});
+
+const aiWindowLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: (req) => (/** @type {any} */ (req).user?.id ? 80 : 30),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: aiRateLimitKey,
   skip: () => process.env.DISABLE_RATE_LIMIT === "true",
   message: {
     success: false,
@@ -59,8 +76,9 @@ const aiLimiter = rateLimit({
  */
 router.post(
   "/assistant",
-  aiLimiter,
   optionalAuthenticate,
+  aiBurstLimiter,
+  aiWindowLimiter,
   validateAiChatBody,
   aiController.chatWithAssistant
 );
