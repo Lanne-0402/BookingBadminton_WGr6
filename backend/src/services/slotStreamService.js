@@ -8,7 +8,7 @@ const DEFAULT_MAX_CONNECTIONS = 200;
  * @typedef {{
  *   courtId: string,
  *   date?: string,
- *   type: "hold.created" | "hold.released" | "booking.created" | "booking.cancelled",
+ *   type: "hold.created" | "hold.updated" | "hold.released" | "booking.created" | "booking.cancelled",
  *   ts: number,
  * }} SlotChangeEvent
  */

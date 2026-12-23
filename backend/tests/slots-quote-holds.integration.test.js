@@ -341,5 +341,98 @@ describe("Slots, Quote & Slot Hold endpoints (Task 5)", () => {
         .set("Authorization", `Bearer ${fixture.userToken}`);
       expect(delRes.status).toBe(503);
     });
+
+    it("supports zero-gap hold extension with diff-driven SSE, preserves hold on 409 conflict, and emits release on cross-date move", async () => {
+      const fixture = await seedCourtFixture();
+      const courtId = fixture.court._id.toString();
+      const nextDay = addDaysVN(getTodayDateVN(), 2);
+      const otherToken = signTestToken({
+        id: "66f100000000000000000088",
+        email: "other2@ptit.edu.vn",
+        role: "USER",
+      });
+
+      /** @type {Array<{ courtId: string, date?: string, type: string }>} */
+      const eventsTomorrow = [];
+      /** @type {Array<{ courtId: string, date?: string, type: string }>} */
+      const eventsNextDay = [];
+      const unsub1 = slotStreamService.subscribeCourtSlots(courtId, tomorrow, (e) =>
+        eventsTomorrow.push(e)
+      );
+      const unsub2 = slotStreamService.subscribeCourtSlots(courtId, nextDay, (e) =>
+        eventsNextDay.push(e)
+      );
+
+      try {
+        // 1. Initial hold 19:00-20:00 -> hold.created
+        const h1 = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .send({ courtId, date: tomorrow, startTime: "19:00", endTime: "20:00" });
+        expect(h1.status).toBe(201);
+        expect(eventsTomorrow.map((e) => e.type)).toEqual(["hold.created"]);
+
+        // 2. Extend 19:00-20:00 -> 19:00-21:00 -> same holdId & expiresAt, emits single hold.updated (ZERO hold.released!)
+        eventsTomorrow.length = 0;
+        const h2 = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .send({ courtId, date: tomorrow, startTime: "19:00", endTime: "21:00" });
+        expect(h2.status).toBe(201);
+        expect(h2.body.data.holdId).toBe(h1.body.data.holdId);
+        expect(h2.body.data.expiresAt).toBe(h1.body.data.expiresAt);
+        expect(h2.body.data.slots).toEqual(["19:00", "20:00"]);
+        expect(eventsTomorrow.map((e) => e.type)).toEqual(["hold.updated"]);
+
+        // 3. Repeat identical hold -> noop, zero SSE events
+        eventsTomorrow.length = 0;
+        const hNoop = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .send({ courtId, date: tomorrow, startTime: "19:00", endTime: "21:00" });
+        expect(hNoop.status).toBe(201);
+        expect(hNoop.body.data.holdId).toBe(h1.body.data.holdId);
+        expect(eventsTomorrow).toEqual([]);
+
+        // 4. Other user holds 21:00 -> userA trying to extend to 19:00-22:00 gets 409 and keeps 19:00-21:00 intact
+        const otherHold = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${otherToken}`)
+          .send({ courtId, date: tomorrow, startTime: "21:00", endTime: "22:00" });
+        expect(otherHold.status).toBe(201);
+
+        const conflictRes = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .send({ courtId, date: tomorrow, startTime: "19:00", endTime: "22:00" });
+        expect(conflictRes.status).toBe(409);
+
+        const slotsCheck = await request(app)
+          .get(`/api/courts/${courtId}/slots`)
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .query({ date: tomorrow });
+        /** @param {string} hour */
+        const slotOf = (hour) =>
+          slotsCheck.body.data.slots.find((/** @type {any} */ s) => s.startTime === hour);
+        expect(slotOf("19:00")).toMatchObject({ status: "held", heldByMe: true });
+        expect(slotOf("20:00")).toMatchObject({ status: "held", heldByMe: true });
+        expect(slotOf("21:00")).toMatchObject({ status: "held", heldByMe: false });
+
+        // 5. Cross-date move -> emits hold.released on old date + hold.created on new date with fresh holdId
+        eventsTomorrow.length = 0;
+        eventsNextDay.length = 0;
+        const moved = await request(app)
+          .post("/api/bookings/holds")
+          .set("Authorization", `Bearer ${fixture.userToken}`)
+          .send({ courtId, date: nextDay, startTime: "08:00", endTime: "09:00" });
+        expect(moved.status).toBe(201);
+        expect(moved.body.data.holdId).not.toBe(h1.body.data.holdId);
+        expect(eventsTomorrow.map((e) => e.type)).toEqual(["hold.released"]);
+        expect(eventsNextDay.map((e) => e.type)).toEqual(["hold.created"]);
+      } finally {
+        unsub1();
+        unsub2();
+      }
+    });
   });
 });

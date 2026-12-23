@@ -270,40 +270,41 @@ const createBookingService = (options = {}) => {
       throw httpError(503, "Tính năng giữ chỗ tạm thời đang tắt");
     }
 
-    return holds.withCourtDateLock(courtId, date, async () => {
-      const { court, facility } = await loadActiveCourtWithFacility(courtId);
-      if (court.status !== "ACTIVE") {
-        throw httpError(409, "Sân hiện đang bảo trì, không thể giữ chỗ");
-      }
+    const { court, facility } = await loadActiveCourtWithFacility(courtId);
+    if (court.status !== "ACTIVE") {
+      throw httpError(409, "Sân hiện đang bảo trì, không thể giữ chỗ");
+    }
 
-      const { slots } = validateOperatingHours({
-        startTime,
-        endTime,
-        openTime: facility.openTime,
-        closeTime: facility.closeTime,
-      });
+    const { slots } = validateOperatingHours({
+      startTime,
+      endTime,
+      openTime: facility.openTime,
+      closeTime: facility.closeTime,
+    });
 
-      const nowMs = getNow();
-      await expireStalePendingBookings(nowMs);
-      if (isPastSlot(date, startTime, nowMs)) {
-        throw httpError(400, "Không thể giữ chỗ cho khung giờ đã qua");
-      }
-      if (!isWithinAdvanceWindow(date, nowMs)) {
-        throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
-      }
+    const nowMs = getNow();
+    await expireStalePendingBookings(nowMs);
+    if (isPastSlot(date, startTime, nowMs)) {
+      throw httpError(400, "Không thể giữ chỗ cho khung giờ đã qua");
+    }
+    if (!isWithinAdvanceWindow(date, nowMs)) {
+      throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
+    }
 
-      const activePendingCount = await Booking.countDocuments({
-        userId,
-        status: "PENDING",
-        date: { $gte: getTodayDateVN(nowMs) },
-      });
-      if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
-        throw httpError(
-          409,
-          `Bạn đang có ${MAX_PENDING_BOOKINGS_PER_USER} đơn chờ xác nhận chưa xử lý, vui lòng thanh toán hoặc hủy bớt trước khi đặt thêm`
-        );
-      }
+    const activePendingCount = await Booking.countDocuments({
+      userId,
+      status: "PENDING",
+      date: { $gte: getTodayDateVN(nowMs) },
+    });
+    if (activePendingCount >= MAX_PENDING_BOOKINGS_PER_USER) {
+      throw httpError(
+        409,
+        `Bạn đang có ${MAX_PENDING_BOOKINGS_PER_USER} đơn chờ xác nhận chưa xử lý, vui lòng thanh toán hoặc hủy bớt trước khi đặt thêm`
+      );
+    }
 
+    const canonicalCourtId = court._id.toString();
+    const acquired = await holds.withCourtDateLock(canonicalCourtId, date, async () => {
       const conflict = await Booking.findOne({
         courtId: court._id,
         date,
@@ -317,21 +318,51 @@ const createBookingService = (options = {}) => {
         throw httpError(409, "Khung giờ đã có người đặt");
       }
 
-      const hold = await holds.acquireUserHold({
+      return holds.acquireUserHoldWithMeta({
         userId,
-        courtId: court._id.toString(),
+        courtId: canonicalCourtId,
         date,
         startTime,
         endTime,
         slots,
       });
+    });
+
+    if (acquired.action === "resized") {
       slotStreamService.emitSlotChange({
-        courtId: court._id.toString(),
-        date,
+        courtId: acquired.hold.courtId,
+        date: acquired.hold.date,
+        type: "hold.updated",
+      });
+    } else if (acquired.action === "replaced" && acquired.evictedHold) {
+      const evicted = acquired.evictedHold;
+      if (evicted.courtId !== acquired.hold.courtId || evicted.date !== acquired.hold.date) {
+        slotStreamService.emitSlotChange({
+          courtId: evicted.courtId,
+          date: evicted.date,
+          type: "hold.released",
+        });
+        slotStreamService.emitSlotChange({
+          courtId: acquired.hold.courtId,
+          date: acquired.hold.date,
+          type: "hold.created",
+        });
+      } else {
+        slotStreamService.emitSlotChange({
+          courtId: acquired.hold.courtId,
+          date: acquired.hold.date,
+          type: "hold.updated",
+        });
+      }
+    } else if (acquired.action === "created") {
+      slotStreamService.emitSlotChange({
+        courtId: acquired.hold.courtId,
+        date: acquired.hold.date,
         type: "hold.created",
       });
-      return hold;
-    });
+    }
+
+    return acquired.hold;
   };
 
   /**
@@ -380,29 +411,30 @@ const createBookingService = (options = {}) => {
     shuttlecockTubes = 0,
     note = "",
     holdId,
-  }) =>
-    holds.withCourtDateLock(courtId, date, async () => {
-      const { court, facility } = await loadActiveCourtWithFacility(courtId);
-      if (court.status !== "ACTIVE") {
-        throw httpError(409, "Sân hiện đang bảo trì, không thể đặt lịch");
-      }
+  }) => {
+    const { court, facility } = await loadActiveCourtWithFacility(courtId);
+    if (court.status !== "ACTIVE") {
+      throw httpError(409, "Sân hiện đang bảo trì, không thể đặt lịch");
+    }
 
-      const { slots } = validateOperatingHours({
-        startTime,
-        endTime,
-        openTime: facility.openTime,
-        closeTime: facility.closeTime,
-      });
+    const { slots } = validateOperatingHours({
+      startTime,
+      endTime,
+      openTime: facility.openTime,
+      closeTime: facility.closeTime,
+    });
 
-      const nowMs = getNow();
-      await expireStalePendingBookings(nowMs);
-      if (isPastSlot(date, startTime, nowMs)) {
-        throw httpError(400, "Không thể đặt sân cho khung giờ đã qua");
-      }
-      if (!isWithinAdvanceWindow(date, nowMs)) {
-        throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
-      }
+    const nowMs = getNow();
+    await expireStalePendingBookings(nowMs);
+    if (isPastSlot(date, startTime, nowMs)) {
+      throw httpError(400, "Không thể đặt sân cho khung giờ đã qua");
+    }
+    if (!isWithinAdvanceWindow(date, nowMs)) {
+      throw httpError(400, "Chỉ được đặt sân trong phạm vi tối đa 30 ngày tới");
+    }
 
+    const canonicalCourtId = court._id.toString();
+    return holds.withCourtDateLock(canonicalCourtId, date, async () => {
       const activePendingCount = await Booking.countDocuments({
         userId,
         status: "PENDING",
@@ -417,7 +449,7 @@ const createBookingService = (options = {}) => {
 
       await holds.assertCanBookSlots({
         userId,
-        courtId: court._id.toString(),
+        courtId: canonicalCourtId,
         date,
         startTime,
         endTime,
@@ -518,6 +550,7 @@ const createBookingService = (options = {}) => {
 
       return booking;
     });
+  };
 
   /**
    * GET /api/bookings/me

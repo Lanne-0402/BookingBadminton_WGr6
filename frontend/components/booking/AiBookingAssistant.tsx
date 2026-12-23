@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import toast from "react-hot-toast";
 import {
   ArrowUpRight,
@@ -14,15 +15,14 @@ import {
   MapPin,
   RotateCcw,
   Send,
-  ShieldAlert,
   Sparkles,
   Timer,
-  X,
 } from "lucide-react";
 import type {
   AiBookingSummary,
   AiIntentContext,
   AiRecommendation,
+  AiRecommendationRef,
   Booking,
   BookingHold,
   SurfaceType,
@@ -42,6 +42,7 @@ import {
   formatDateVN,
   formatVnd,
 } from "@/lib/bookingFormat";
+import { getPaymentMeta } from "@/lib/bookingExport";
 import { VietQrPayDialog } from "@/components/booking/VietQrPayDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,35 +74,48 @@ const SURFACE_LABELS: Readonly<Record<SurfaceType, string>> = {
 };
 
 const HOLD_TOTAL_MS = 5 * 60 * 1000;
+let aiMsgSeq = 0;
+function nextChatMessageId(prefix: string): string {
+  aiMsgSeq += 1;
+  return `${prefix}-${aiMsgSeq}`;
+}
 
 const STARTER_PROMPTS = [
   "Tìm sân tối mai 18h-20h",
-  "Sân thảm PVC giá rẻ ngày mai + 2 vợt",
+  "Sân nào có bãi ô tô ngày mai?",
   "Chính sách hủy sân & giảm giá",
   "Xem lịch đặt sân của tôi",
 ] as const;
 
-const toIntentContext = (
-  intent: {
-    date: string;
-    startTime: string;
-    durationHours: number;
-    keyword: string;
-    surfaceType: SurfaceType | null;
-    maxPrice: number | null;
-    racketCount: number;
-    shuttlecockTubes: number;
-  }
-): AiIntentContext => ({
+const toIntentContext = (intent: {
+  date: string;
+  startTime: string;
+  durationHours: number;
+  keyword: string;
+  surfaceType: SurfaceType | null;
+  amenities?: string[];
+  maxPrice: number | null;
+  racketCount: number;
+  shuttlecockTubes: number;
+}): AiIntentContext => ({
   date: intent.date,
   startTime: intent.startTime,
   durationHours: intent.durationHours,
   keyword: intent.keyword || undefined,
   surfaceType: intent.surfaceType ?? undefined,
+  amenities: intent.amenities && intent.amenities.length > 0 ? intent.amenities : undefined,
   maxPrice: intent.maxPrice ?? undefined,
   racketCount: intent.racketCount,
   shuttlecockTubes: intent.shuttlecockTubes,
 });
+
+const toRecommendationRefs = (recs: AiRecommendation[]): AiRecommendationRef[] =>
+  recs.slice(0, 3).map((r) => ({
+    courtId: r.courtId,
+    date: r.date,
+    startTime: r.startTime,
+    endTime: r.endTime,
+  }));
 
 export default function AiBookingAssistant() {
   const pathname = usePathname();
@@ -122,8 +136,10 @@ function AiBookingAssistantInner() {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [lastIntent, setLastIntent] = useState<AiIntentContext | null>(null);
+  const [lastRecommendations, setLastRecommendations] = useState<AiRecommendationRef[]>([]);
 
   const [activeHold, setActiveHold] = useState<BookingHold | null>(null);
   const [holdRemainingMs, setHoldRemainingMs] = useState(0);
@@ -139,10 +155,19 @@ function AiBookingAssistantInner() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const bookingIdemRef = useRef<{ key: string; sig: string } | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading, draftKey]);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSec]);
 
   useEffect(() => {
     if (!activeHold) return;
@@ -157,8 +182,8 @@ function AiBookingAssistantInner() {
     return () => window.clearInterval(timer);
   }, [activeHold]);
 
-  const cardKeyOf = (rec: AiRecommendation) =>
-    `${rec.courtId}:${rec.date}:${rec.startTime}:${rec.endTime}`;
+  const cardKeyOf = (msgId: string, rec: AiRecommendation) =>
+    `${msgId}:${rec.courtId}:${rec.date}:${rec.startTime}:${rec.endTime}`;
 
   const isCardHeld = (rec: AiRecommendation) =>
     Boolean(
@@ -172,10 +197,15 @@ function AiBookingAssistantInner() {
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || loading) return;
+    if (!text || loading || cooldownSec > 0) return;
+
+    const recentUserHistory = messages
+      .filter((m) => m.role === "user")
+      .slice(-6)
+      .map((m) => ({ role: "user" as const, content: m.content }));
 
     const userMsg: ChatMessageItem = {
-      id: `u-${Date.now()}`,
+      id: nextChatMessageId("u"),
       role: "user",
       content: text,
     };
@@ -185,9 +215,17 @@ function AiBookingAssistantInner() {
     setLoading(true);
 
     try {
+      const ctx: {
+        lastIntent?: AiIntentContext;
+        lastRecommendations?: AiRecommendationRef[];
+      } = {};
+      if (lastIntent) ctx.lastIntent = lastIntent;
+      if (lastRecommendations.length > 0) ctx.lastRecommendations = lastRecommendations;
+
       const data = await askAiBookingAssistant({
         message: text,
-        context: lastIntent ? { lastIntent } : undefined,
+        history: recentUserHistory.length > 0 ? recentUserHistory : undefined,
+        context: Object.keys(ctx).length > 0 ? ctx : undefined,
       });
 
       if (
@@ -195,13 +233,19 @@ function AiBookingAssistantInner() {
         data.intent &&
         (data.intent.action === "search" ||
           data.intent.action === "quote" ||
-          data.intent.action === "book_draft")
+          data.intent.action === "book_draft" ||
+          data.intent.action === "compare" ||
+          data.intent.action === "explain_availability")
       ) {
         setLastIntent(toIntentContext(data.intent));
       }
 
+      if (data.recommendations.length > 0) {
+        setLastRecommendations(toRecommendationRefs(data.recommendations));
+      }
+
       const assistantMsg: ChatMessageItem = {
-        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: nextChatMessageId("a"),
         role: "assistant",
         content: data.reply,
         mode: data.mode,
@@ -211,14 +255,22 @@ function AiBookingAssistantInner() {
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      toast.error(getApiErrorMessage(err, "Trợ lý AI tạm bận, vui lòng thử lại"));
+      const errMsg = getApiErrorMessage(err, "Trợ lý AI tạm bận, vui lòng thử lại");
+      if (axios.isAxiosError<{ retryAfterSeconds?: number }>(err) && err.response?.status === 429) {
+        const retrySec = Number(err.response.data?.retryAfterSeconds);
+        const boundedSec = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(120, Math.ceil(retrySec)) : 15;
+        setCooldownSec(boundedSec);
+      }
+      // Preserve user's draft in input box if they haven't typed a new one
+      setInput((cur) => (cur.trim() ? cur : text));
+      toast.error(errMsg);
       setMessages((prev) => [
         ...prev,
         {
-          id: `e-${Date.now()}`,
+          id: nextChatMessageId("e"),
           role: "assistant",
-          content: getApiErrorMessage(err, "Không thể kết nối tới trợ lý AI lúc này."),
-          quickReplies: [...STARTER_PROMPTS],
+          content: errMsg,
+          quickReplies: [text],
         },
       ]);
     } finally {
@@ -226,7 +278,7 @@ function AiBookingAssistantInner() {
     }
   };
 
-  const handleHoldRecommendation = async (rec: AiRecommendation) => {
+  const handleHoldRecommendation = async (msgId: string, rec: AiRecommendation) => {
     if (!user) {
       toast.error("Vui lòng đăng nhập để giữ chỗ 5 phút");
       setOpen(false);
@@ -234,7 +286,7 @@ function AiBookingAssistantInner() {
       return;
     }
 
-    const key = cardKeyOf(rec);
+    const key = cardKeyOf(msgId, rec);
     if (isCardHeld(rec) && activeHold) {
       setHoldingKey(key);
       try {
@@ -260,7 +312,7 @@ function AiBookingAssistantInner() {
         endTime: rec.endTime,
       });
       setActiveHold(hold);
-      setHoldRemainingMs(Math.min(HOLD_TOTAL_MS, Math.max(0, Date.parse(hold.expiresAt) - Date.now())));
+      setHoldRemainingMs(Math.min(HOLD_TOTAL_MS, Math.max(0, hold.ttlSeconds * 1000)));
       void queryClient.invalidateQueries({ queryKey: ["court-slots", rec.courtId, rec.date] });
       toast.success("Đã giữ chỗ 5 phút");
     } catch (err) {
@@ -270,7 +322,7 @@ function AiBookingAssistantInner() {
     }
   };
 
-  const handleOpenBookingDraft = (rec: AiRecommendation) => {
+  const handleOpenBookingDraft = (msgId: string, rec: AiRecommendation) => {
     if (!user) {
       toast.error("Vui lòng đăng nhập để đặt sân");
       setOpen(false);
@@ -278,7 +330,7 @@ function AiBookingAssistantInner() {
       return;
     }
 
-    const key = cardKeyOf(rec);
+    const key = cardKeyOf(msgId, rec);
     if (draftKey === key) {
       setDraftKey(null);
       return;
@@ -303,7 +355,7 @@ function AiBookingAssistantInner() {
     setSubmittingBooking(true);
     try {
       const matchingHoldId = isCardHeld(rec) && activeHold ? activeHold.holdId : undefined;
-      const booking = await createBooking({
+      const payload = {
         courtId: rec.courtId,
         date: rec.date,
         startTime: rec.startTime,
@@ -314,7 +366,17 @@ function AiBookingAssistantInner() {
         shuttlecockTubes: rec.extras.shuttlecockTubes,
         holdId: matchingHoldId,
         note: "Đặt qua Trợ lý AI BooBad",
-      });
+      };
+      const sig = JSON.stringify(payload);
+      if (!bookingIdemRef.current || bookingIdemRef.current.sig !== sig) {
+        const key =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `ai-bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        bookingIdemRef.current = { key, sig };
+      }
+      const booking = await createBooking(payload, bookingIdemRef.current.key);
+      bookingIdemRef.current = null;
 
       setActiveHold(null);
       setHoldRemainingMs(0);
@@ -326,6 +388,9 @@ function AiBookingAssistantInner() {
       void queryClient.invalidateQueries({ queryKey: ["my-bookings"] });
       toast.success(`Đặt sân thành công (${booking.bookingCode})`);
     } catch (err) {
+      if (axios.isAxiosError(err) && err.response) {
+        bookingIdemRef.current = null;
+      }
       toast.error(getApiErrorMessage(err, "Đặt sân thất bại, vui lòng thử lại"));
     } finally {
       setSubmittingBooking(false);
@@ -335,7 +400,9 @@ function AiBookingAssistantInner() {
   const handleResetChat = () => {
     setMessages([]);
     setLastIntent(null);
+    setLastRecommendations([]);
     setDraftKey(null);
+    setCooldownSec(0);
   };
 
   const handleSheetOpenChange = (nextOpen: boolean) => {
@@ -398,15 +465,16 @@ function AiBookingAssistantInner() {
             {messages.length === 0 && (
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
                 <p className="text-sm text-slate-700 dark:text-slate-200">
-                  Chào {user ? user.name : "bạn"}, hãy nhắn ngày giờ hoặc khu vực muốn chơi. Hệ thống sẽ kiểm tra lịch trống và báo giá trực tiếp từ máy chủ.
+                  Chào {user ? user.name : "bạn"}, bạn cần tìm sân trống, xem giá hay đặt lịch nhanh cho ngày giờ nào?
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {STARTER_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
+                      disabled={loading || cooldownSec > 0}
                       onClick={() => void sendMessage(prompt)}
-                      className="rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-left text-xs font-medium text-emerald-800 transition hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-950 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                      className="rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-left text-xs font-medium text-emerald-800 transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-800 dark:bg-slate-950 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
                     >
                       {prompt}
                     </button>
@@ -436,33 +504,12 @@ function AiBookingAssistantInner() {
                     )}
                   >
                     <p className="whitespace-pre-line">{msg.content}</p>
-                    {msg.mode && msg.role === "assistant" && (
-                      <div
-                        className={cn(
-                          "mt-1.5 flex items-center gap-1 text-[11px]",
-                          msg.mode === "guard-blocked"
-                            ? "text-amber-700 dark:text-amber-300"
-                            : "text-slate-400"
-                        )}
-                      >
-                        {msg.mode === "guard-blocked" ? (
-                          <>
-                            <ShieldAlert className="size-3 shrink-0" />
-                            <span>Bảo vệ phạm vi BooBad</span>
-                          </>
-                        ) : msg.mode === "llm" ? (
-                          "Gemini AI · Dữ liệu thật"
-                        ) : (
-                          "Tìm sân thông minh · Dữ liệu thật"
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {msg.recommendations && msg.recommendations.length > 0 && (
                     <div className="w-full space-y-2.5">
                       {msg.recommendations.map((rec) => {
-                        const key = cardKeyOf(rec);
+                        const key = cardKeyOf(msg.id, rec);
                         const held = isCardHeld(rec);
                         const draftOpen = draftKey === key;
 
@@ -487,6 +534,24 @@ function AiBookingAssistantInner() {
                                 {SURFACE_LABELS[rec.surfaceType]}
                               </Badge>
                             </div>
+
+                            {rec.amenities && rec.amenities.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {rec.amenities.slice(0, 4).map((am) => (
+                                  <span
+                                    key={am}
+                                    className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                  >
+                                    {am}
+                                  </span>
+                                ))}
+                                {rec.availableCount > 0 && (
+                                  <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                    Còn {rec.availableCount} khung trống
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
                             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs dark:bg-slate-950/60">
                               <div className="space-y-0.5">
@@ -536,7 +601,7 @@ function AiBookingAssistantInner() {
                                   variant={held ? "secondary" : "outline"}
                                   size="sm"
                                   disabled={holdingKey === key}
-                                  onClick={() => void handleHoldRecommendation(rec)}
+                                  onClick={() => void handleHoldRecommendation(msg.id, rec)}
                                   className="h-7 gap-1 px-2.5 text-xs"
                                 >
                                   {holdingKey === key ? (
@@ -553,7 +618,7 @@ function AiBookingAssistantInner() {
                               <Button
                                 type="button"
                                 size="sm"
-                                onClick={() => handleOpenBookingDraft(rec)}
+                                onClick={() => handleOpenBookingDraft(msg.id, rec)}
                                 className="h-7 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
                               >
                                 Đặt ngay
@@ -624,6 +689,7 @@ function AiBookingAssistantInner() {
                     <div className="w-full space-y-1.5">
                       {msg.myBookings.map((b) => {
                         const meta = BOOKING_STATUS_META[b.status];
+                        const payMeta = getPaymentMeta(b.paymentStatus);
                         return (
                           <Link
                             key={b._id}
@@ -635,10 +701,13 @@ function AiBookingAssistantInner() {
                               <div className="truncate font-medium text-slate-900 dark:text-slate-100">
                                 {b.courtName} ({b.bookingCode})
                               </div>
-                              <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
-                                <Clock className="size-3" />
+                              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                                <Clock className="size-3 shrink-0" />
                                 <span>
                                   {formatDateVN(b.date)} · {b.startTime}–{b.endTime}
+                                </span>
+                                <span className={cn("font-medium", payMeta.textClass)}>
+                                  · {payMeta.label}
                                 </span>
                               </div>
                             </div>
@@ -662,8 +731,9 @@ function AiBookingAssistantInner() {
                         <button
                           key={qr}
                           type="button"
+                          disabled={loading || cooldownSec > 0}
                           onClick={() => void sendMessage(qr)}
-                          className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                          className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                         >
                           {qr}
                         </button>
@@ -684,29 +754,9 @@ function AiBookingAssistantInner() {
             <div ref={bottomRef} />
           </div>
 
-          {lastIntent && (
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
-              <span className="truncate">
-                Đang nhớ:{" "}
-                {[
-                  lastIntent.date ? formatDateVN(lastIntent.date) : null,
-                  lastIntent.startTime
-                    ? `${lastIntent.startTime} (${lastIntent.durationHours ?? 2}h)`
-                    : null,
-                  lastIntent.surfaceType ? SURFACE_LABELS[lastIntent.surfaceType] : null,
-                  lastIntent.keyword || null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-              <button
-                type="button"
-                onClick={() => setLastIntent(null)}
-                aria-label="Xóa ngữ cảnh đang nhớ"
-                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <X className="size-3" />
-              </button>
+          {cooldownSec > 0 && (
+            <div className="border-t border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+              Đang tạm giới hạn tốc độ gửi tin · thử lại sau {cooldownSec}s
             </div>
           )}
 
@@ -721,15 +771,17 @@ function AiBookingAssistantInner() {
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="VD: Tìm sân thảm PVC tối mai 18h-20h + 2 vợt..."
-              disabled={loading}
+              placeholder="VD: Tìm sân có bãi ô tô tối mai 18h-20h..."
+              disabled={loading || cooldownSec > 0}
               maxLength={500}
+              data-testid="ai-chat-input"
               className="h-9 text-sm"
             />
             <Button
               type="submit"
               size="icon"
-              disabled={loading || !input.trim()}
+              disabled={loading || cooldownSec > 0 || !input.trim()}
+              data-testid="ai-chat-send"
               className="h-9 w-9 shrink-0 bg-emerald-600 text-white hover:bg-emerald-700"
               aria-label="Gửi câu hỏi"
             >

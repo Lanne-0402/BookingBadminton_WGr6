@@ -24,7 +24,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import type { Booking, BookingHold, CourtStatus, TimeSlot } from "@/types";
+import type { Booking, BookingHold, CourtStatus, SlotsResponse, TimeSlot } from "@/types";
 import { useAuthStore } from "@/store/useAuthStore";
 import {
   createBooking,
@@ -87,7 +87,51 @@ const bookingFormSchema = z.object({
 type BookingFormValues = z.input<typeof bookingFormSchema>;
 
 const HOLD_TOTAL_MS = 5 * 60 * 1000;
+const HOLD_SYNC_DEBOUNCE_MS = 400;
+const SSE_INVALIDATE_COALESCE_MS = 150;
 const VN_WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+
+type HoldSyncState = "idle" | "debouncing" | "syncing" | "held" | "released" | "expired" | "error";
+
+interface DesiredHoldTarget {
+  courtId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  slots: string[];
+}
+
+function matchesActiveHold(
+  hold: BookingHold | null,
+  target: DesiredHoldTarget | null
+): boolean {
+  if (!hold || !target) return false;
+  return (
+    hold.courtId === target.courtId &&
+    hold.date === target.date &&
+    hold.startTime === target.startTime &&
+    hold.endTime === target.endTime &&
+    Date.parse(hold.expiresAt) > Date.now()
+  );
+}
+
+function buildDesiredTarget(
+  courtId: string,
+  date: string,
+  hours: string[]
+): DesiredHoldTarget | null {
+  if (hours.length === 0) return null;
+  const sorted = [...hours].sort((a, b) => parseHourNumber(a) - parseHourNumber(b));
+  const startHour = parseHourNumber(sorted[0]);
+  const endHour = parseHourNumber(sorted[sorted.length - 1]) + 1;
+  return {
+    courtId,
+    date,
+    startTime: formatHourString(startHour),
+    endTime: formatHourString(endHour),
+    slots: sorted,
+  };
+}
 
 function parseHourNumber(hhmm: string): number {
   const [h] = hhmm.split(":");
@@ -154,17 +198,34 @@ export default function BookingWidget({
   const [shuttlecockTubes, setShuttlecockTubes] = useState<number>(0);
   const [extrasOpen, setExtrasOpen] = useState<boolean>(false);
   const [activeHold, setActiveHold] = useState<BookingHold | null>(null);
-  const [holdDismissed, setHoldDismissed] = useState<boolean>(false);
+  const [holdSyncState, setHoldSyncState] = useState<HoldSyncState>("idle");
   const [remainingMs, setRemainingMs] = useState<number>(0);
+  const [isFlushingSubmit, setIsFlushingSubmit] = useState<boolean>(false);
   const [createdBooking, setCreatedBooking] = useState<Booking | null>(null);
   const [vietQrOpen, setVietQrOpen] = useState<boolean>(false);
   const [liveConnected, setLiveConnected] = useState<boolean>(false);
 
   const activeHoldRef = useRef<BookingHold | null>(null);
+  const desiredHoldRef = useRef<DesiredHoldTarget | null>(null);
+  const inFlightHoldRef = useRef<Promise<BookingHold | null> | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const manualReleaseRef = useRef<boolean>(false);
+  const liveConnectedRef = useRef<boolean>(false);
+  const unmountedRef = useRef<boolean>(false);
+  const userIdRef = useRef<string | null>(user?._id ?? null);
   const createIdempotencyRef = useRef<{ key: string; sig: string } | null>(null);
+
   useEffect(() => {
     activeHoldRef.current = activeHold;
   }, [activeHold]);
+
+  useEffect(() => {
+    liveConnectedRef.current = liveConnected;
+  }, [liveConnected]);
+
+  useEffect(() => {
+    userIdRef.current = user?._id ?? null;
+  }, [user?._id]);
 
   const {
     register,
@@ -206,19 +267,29 @@ export default function BookingWidget({
     },
   });
 
-  // Realtime SSE subscription for live slot hold / booking updates
+  // Realtime SSE subscription for live slot hold / booking updates (coalesced 150ms)
   useEffect(() => {
     if (!courtId || !selectedDate || typeof EventSource === "undefined") return;
     const url = getCourtSlotsStreamUrl(courtId, selectedDate);
     const source = new EventSource(url);
+    let invalidateTimer: number | null = null;
 
     source.addEventListener("connected", () => setLiveConnected(true));
     source.addEventListener("slot-changed", () => {
-      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
+      if (invalidateTimer !== null) {
+        window.clearTimeout(invalidateTimer);
+      }
+      invalidateTimer = window.setTimeout(() => {
+        invalidateTimer = null;
+        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
+      }, SSE_INVALIDATE_COALESCE_MS);
     });
     source.onerror = () => setLiveConnected(false);
 
     return () => {
+      if (invalidateTimer !== null) {
+        window.clearTimeout(invalidateTimer);
+      }
       setLiveConnected(false);
       source.close();
     };
@@ -264,25 +335,303 @@ export default function BookingWidget({
     placeholderData: (prev) => prev,
   });
 
-  const releaseHoldBestEffort = useCallback(
-    async (hold: BookingHold | null, showToast = false) => {
-      if (!hold) return;
-      activeHoldRef.current = null;
-      setActiveHold(null);
-      setRemainingMs(0);
-      try {
-        await releaseSlotHold(hold.holdId);
-        if (showToast) toast.success("Đã hủy giữ chỗ");
-        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
-      } catch {
-        // Ignore already-expired holds
+  const clearHoldDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const patchLocalSlotsCache = useCallback(
+    (nextHold: BookingHold | null, prevHold: BookingHold | null) => {
+      const uid = userIdRef.current ?? "guest";
+      if (prevHold && (!nextHold || prevHold.courtId !== nextHold.courtId || prevHold.date !== nextHold.date)) {
+        const prevSet = new Set(prevHold.slots);
+        queryClient.setQueryData<SlotsResponse>(
+          ["court-slots", prevHold.courtId, prevHold.date, uid],
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  slots: old.slots.map((s) =>
+                    prevSet.has(s.startTime) && s.status === "held" && s.heldByMe
+                      ? { ...s, status: "available", heldByMe: undefined, holdExpiresAt: undefined }
+                      : s
+                  ),
+                }
+              : old
+        );
+      }
+
+      if (nextHold) {
+        const nextSet = new Set(nextHold.slots);
+        const samePrevSet =
+          prevHold && prevHold.courtId === nextHold.courtId && prevHold.date === nextHold.date
+            ? new Set(prevHold.slots)
+            : new Set<string>();
+        queryClient.setQueryData<SlotsResponse>(
+          ["court-slots", nextHold.courtId, nextHold.date, uid],
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  slots: old.slots.map((s) => {
+                    if (nextSet.has(s.startTime)) {
+                      return {
+                        ...s,
+                        status: "held",
+                        heldByMe: true,
+                        holdExpiresAt: nextHold.expiresAt,
+                      };
+                    }
+                    if (samePrevSet.has(s.startTime) && s.status === "held" && s.heldByMe) {
+                      return {
+                        ...s,
+                        status: "available",
+                        heldByMe: undefined,
+                        holdExpiresAt: undefined,
+                      };
+                    }
+                    return s;
+                  }),
+                }
+              : old
+        );
       }
     },
-    [courtId, queryClient, selectedDate]
+    [queryClient]
+  );
+
+  // Single-flight hold synchronizer: serializes overlapping edits without eager DELETE gaps
+  const pumpHoldSync = useCallback((): Promise<BookingHold | null> => {
+    if (inFlightHoldRef.current) {
+      return inFlightHoldRef.current;
+    }
+
+    const run = (async (): Promise<BookingHold | null> => {
+      while (!unmountedRef.current) {
+        if (debounceTimerRef.current !== null) {
+          break;
+        }
+
+        const target = desiredHoldRef.current;
+        const current = activeHoldRef.current;
+
+        if (!target) {
+          if (!current) {
+            break;
+          }
+          setHoldSyncState("syncing");
+          try {
+            await releaseSlotHold(current.holdId);
+          } catch {
+            // Ignore already-expired holds
+          }
+          if (unmountedRef.current) return null;
+          if (activeHoldRef.current?.holdId === current.holdId) {
+            activeHoldRef.current = null;
+            setActiveHold(null);
+            setRemainingMs(0);
+            patchLocalSlotsCache(null, current);
+          }
+          if (!liveConnectedRef.current) {
+            void queryClient.invalidateQueries({
+              queryKey: ["court-slots", current.courtId, current.date],
+            });
+          }
+          if (!desiredHoldRef.current) {
+            setHoldSyncState(manualReleaseRef.current ? "released" : "idle");
+          }
+          continue;
+        }
+
+        if (matchesActiveHold(current, target)) {
+          setHoldSyncState("held");
+          break;
+        }
+
+        setHoldSyncState("syncing");
+        try {
+          const nextHold = await createSlotHold({
+            courtId: target.courtId,
+            date: target.date,
+            startTime: target.startTime,
+            endTime: target.endTime,
+          });
+
+          if (unmountedRef.current) {
+            void releaseSlotHold(nextHold.holdId).catch(() => undefined);
+            return null;
+          }
+
+          const prevHold = activeHoldRef.current;
+          const latestDesired = desiredHoldRef.current;
+
+          if (
+            !latestDesired ||
+            latestDesired.courtId !== nextHold.courtId ||
+            latestDesired.date !== nextHold.date
+          ) {
+            activeHoldRef.current = nextHold;
+            continue;
+          }
+
+          activeHoldRef.current = nextHold;
+          setActiveHold(nextHold);
+          setRemainingMs(
+            Math.min(HOLD_TOTAL_MS, Math.max(0, Date.parse(nextHold.expiresAt) - Date.now()))
+          );
+          patchLocalSlotsCache(nextHold, prevHold);
+          if (!liveConnectedRef.current) {
+            void queryClient.invalidateQueries({
+              queryKey: ["court-slots", nextHold.courtId, nextHold.date],
+            });
+          }
+
+          if (matchesActiveHold(nextHold, latestDesired)) {
+            setHoldSyncState("held");
+            break;
+          }
+        } catch (err) {
+          if (unmountedRef.current) return null;
+
+          const httpStatus = axios.isAxiosError(err) ? err.response?.status : undefined;
+          toast.error(getApiErrorMessage(err, "Không thể giữ chỗ lúc này"));
+
+          if (httpStatus === 409) {
+            const prev = activeHoldRef.current;
+            const prevStillValid =
+              prev !== null &&
+              prev.courtId === target.courtId &&
+              prev.date === target.date &&
+              Date.parse(prev.expiresAt) > Date.now();
+
+            void queryClient.invalidateQueries({
+              queryKey: ["court-slots", target.courtId, target.date],
+            });
+
+            const latest = desiredHoldRef.current;
+            const stillSameTarget =
+              latest !== null &&
+              latest.courtId === target.courtId &&
+              latest.date === target.date &&
+              latest.startTime === target.startTime &&
+              latest.endTime === target.endTime;
+
+            if (stillSameTarget) {
+              if (prevStillValid && prev) {
+                desiredHoldRef.current = {
+                  courtId: prev.courtId,
+                  date: prev.date,
+                  startTime: prev.startTime,
+                  endTime: prev.endTime,
+                  slots: [...prev.slots],
+                };
+                setSelectedHours([...prev.slots]);
+                setHoldSyncState("held");
+              } else {
+                desiredHoldRef.current = null;
+                setSelectedHours([]);
+                setHoldSyncState("idle");
+              }
+              break;
+            }
+            continue;
+          }
+
+          if (httpStatus === 503) {
+            desiredHoldRef.current = null;
+            activeHoldRef.current = null;
+            setActiveHold(null);
+            setRemainingMs(0);
+            setHoldSyncState("idle");
+            void queryClient.invalidateQueries({
+              queryKey: ["court-slots", target.courtId, target.date],
+            });
+            break;
+          }
+
+          setHoldSyncState(activeHoldRef.current ? "held" : "error");
+          break;
+        }
+      }
+
+      return activeHoldRef.current;
+    })().finally(() => {
+      inFlightHoldRef.current = null;
+    });
+
+    inFlightHoldRef.current = run;
+    return run;
+  }, [patchLocalSlotsCache, queryClient]);
+
+  const scheduleHoldSync = useCallback(
+    (target: DesiredHoldTarget | null, delayMs: number) => {
+      clearHoldDebounce();
+      desiredHoldRef.current = target;
+      if (target) {
+        manualReleaseRef.current = false;
+      }
+
+      if (!target) {
+        if (activeHoldRef.current || inFlightHoldRef.current) {
+          void pumpHoldSync();
+        } else {
+          setHoldSyncState(manualReleaseRef.current ? "released" : "idle");
+        }
+        return;
+      }
+
+      if (!user || !holdEnabled || isMaintenance) {
+        return;
+      }
+
+      if (matchesActiveHold(activeHoldRef.current, target)) {
+        setHoldSyncState("held");
+        return;
+      }
+
+      if (delayMs <= 0) {
+        void pumpHoldSync();
+        return;
+      }
+
+      if (!activeHoldRef.current) {
+        setHoldSyncState("debouncing");
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        void pumpHoldSync();
+      }, delayMs);
+    },
+    [clearHoldDebounce, holdEnabled, isMaintenance, pumpHoldSync, user]
+  );
+
+  const flushHoldSync = useCallback(
+    async (target: DesiredHoldTarget): Promise<BookingHold | null> => {
+      clearHoldDebounce();
+      desiredHoldRef.current = target;
+
+      if (inFlightHoldRef.current) {
+        await inFlightHoldRef.current;
+      }
+      if (matchesActiveHold(activeHoldRef.current, desiredHoldRef.current)) {
+        return activeHoldRef.current;
+      }
+      return pumpHoldSync();
+    },
+    [clearHoldDebounce, pumpHoldSync]
   );
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      desiredHoldRef.current = null;
       const pendingHold = activeHoldRef.current;
       if (pendingHold) {
         activeHoldRef.current = null;
@@ -298,70 +647,20 @@ export default function BookingWidget({
       const diff = expiresAtMs - Date.now();
       if (diff <= 0) {
         window.clearInterval(timer);
-        setRemainingMs(0);
+        clearHoldDebounce();
+        desiredHoldRef.current = null;
         activeHoldRef.current = null;
+        setRemainingMs(0);
         setActiveHold(null);
-        toast.error("Phiên giữ chỗ 5 phút đã hết hạn, vui lòng chọn lại.");
+        setHoldSyncState("expired");
+        toast.error("Phiên giữ chỗ 5 phút đã hết hạn, vui lòng giữ chỗ lại.");
         void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
         return;
       }
       setRemainingMs(Math.min(HOLD_TOTAL_MS, diff));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeHold, courtId, queryClient, selectedDate]);
-
-  const holdMutation = useMutation({
-    mutationFn: createSlotHold,
-    onSuccess: (hold) => {
-      setActiveHold(hold);
-      setHoldDismissed(false);
-      setRemainingMs(Math.min(HOLD_TOTAL_MS, Math.max(0, Date.parse(hold.expiresAt) - Date.now())));
-      void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
-    },
-    onError: (err) => {
-      setHoldDismissed(true);
-      toast.error(getApiErrorMessage(err, "Không thể giữ chỗ lúc này"));
-      if (axios.isAxiosError(err) && (err.response?.status === 409 || err.response?.status === 503)) {
-        void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
-      }
-    },
-  });
-
-  // Auto-hold slots smoothly after a short 600ms debounce once user picks a range
-  const { mutate: triggerAutoHold, isPending: isHoldPending } = holdMutation;
-  useEffect(() => {
-    if (!user || !holdEnabled || isMaintenance || !selectionRange || holdDismissed) return;
-    if (
-      activeHold &&
-      activeHold.courtId === courtId &&
-      activeHold.date === selectedDate &&
-      activeHold.startTime === selectionRange.startTime &&
-      activeHold.endTime === selectionRange.endTime
-    ) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      triggerAutoHold({
-        courtId,
-        date: selectedDate,
-        startTime: selectionRange.startTime,
-        endTime: selectionRange.endTime,
-      });
-    }, 600);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    user,
-    holdEnabled,
-    isMaintenance,
-    selectionRange,
-    holdDismissed,
-    activeHold,
-    courtId,
-    selectedDate,
-    triggerAutoHold,
-  ]);
+  }, [activeHold, clearHoldDebounce, courtId, queryClient, selectedDate]);
 
   const bookingMutation = useMutation({
     mutationFn: (payload: Parameters<typeof createBooking>[0]) => {
@@ -377,8 +676,11 @@ export default function BookingWidget({
     },
     onSuccess: (booking) => {
       createIdempotencyRef.current = null;
+      clearHoldDebounce();
+      desiredHoldRef.current = null;
       activeHoldRef.current = null;
       setActiveHold(null);
+      setHoldSyncState("idle");
       setRemainingMs(0);
       setCreatedBooking(booking);
       setSelectedHours([]);
@@ -395,8 +697,11 @@ export default function BookingWidget({
       }
       toast.error(getApiErrorMessage(err, "Đặt sân thất bại, vui lòng thử lại"));
       if (axios.isAxiosError(err) && err.response?.status === 409) {
+        clearHoldDebounce();
+        desiredHoldRef.current = null;
         activeHoldRef.current = null;
         setActiveHold(null);
+        setHoldSyncState("expired");
         setRemainingMs(0);
         void queryClient.invalidateQueries({ queryKey: ["court-slots", courtId, selectedDate] });
       }
@@ -405,57 +710,72 @@ export default function BookingWidget({
 
   const handleDateChange = (nextDate: string) => {
     if (!nextDate || nextDate === selectedDate) return;
-    if (activeHold) void releaseHoldBestEffort(activeHold, false);
-    setHoldDismissed(false);
+    manualReleaseRef.current = false;
     setSelectedDate(nextDate);
     setSelectedHours([]);
+    setHoldSyncState("idle");
+    scheduleHoldSync(null, 0);
   };
 
   const handleSlotClick = (slot: TimeSlot) => {
     if (isMaintenance || !isSlotSelectable(slot)) return;
-    if (activeHold) void releaseHoldBestEffort(activeHold, false);
-    setHoldDismissed(false);
 
     const clickedHour = parseHourNumber(slot.startTime);
     const slotMap = new Map((slotsData?.slots ?? []).map((s) => [parseHourNumber(s.startTime), s]));
 
+    let nextHours: string[];
     if (selectedHours.length === 0) {
-      setSelectedHours([slot.startTime]);
-      return;
-    }
+      nextHours = [slot.startTime];
+    } else {
+      const sortedNums = selectedHours.map(parseHourNumber).sort((a, b) => a - b);
+      const minH = sortedNums[0];
+      const maxH = sortedNums[sortedNums.length - 1];
 
-    const sortedNums = selectedHours.map(parseHourNumber).sort((a, b) => a - b);
-    const minH = sortedNums[0];
-    const maxH = sortedNums[sortedNums.length - 1];
+      if (selectedHours.includes(slot.startTime)) {
+        if (sortedNums.length === 1) nextHours = [];
+        else if (clickedHour === minH) nextHours = sortedNums.slice(1).map(formatHourString);
+        else if (clickedHour === maxH) nextHours = sortedNums.slice(0, -1).map(formatHourString);
+        else nextHours = [slot.startTime];
+      } else {
+        const rangeStart = Math.min(minH, clickedHour);
+        const rangeEnd = Math.max(maxH, clickedHour);
+        const span = rangeEnd - rangeStart + 1;
 
-    if (selectedHours.includes(slot.startTime)) {
-      if (sortedNums.length === 1) setSelectedHours([]);
-      else if (clickedHour === minH) setSelectedHours(sortedNums.slice(1).map(formatHourString));
-      else if (clickedHour === maxH) setSelectedHours(sortedNums.slice(0, -1).map(formatHourString));
-      else setSelectedHours([slot.startTime]);
-      return;
-    }
-
-    const rangeStart = Math.min(minH, clickedHour);
-    const rangeEnd = Math.max(maxH, clickedHour);
-    const span = rangeEnd - rangeStart + 1;
-
-    if (span > MAX_BOOKING_HOURS) {
-      toast.error(`Tối đa ${MAX_BOOKING_HOURS} giờ liên tiếp cho mỗi đơn`);
-      setSelectedHours([slot.startTime]);
-      return;
-    }
-
-    const candidate: string[] = [];
-    for (let h = rangeStart; h <= rangeEnd; h++) {
-      const target = slotMap.get(h);
-      if (!target || !isSlotSelectable(target)) {
-        setSelectedHours([slot.startTime]);
-        return;
+        if (span > MAX_BOOKING_HOURS) {
+          toast.error(`Tối đa ${MAX_BOOKING_HOURS} giờ liên tiếp cho mỗi đơn`);
+          nextHours = [slot.startTime];
+        } else {
+          const candidate: string[] = [];
+          let blocked = false;
+          for (let h = rangeStart; h <= rangeEnd; h++) {
+            const target = slotMap.get(h);
+            if (!target || !isSlotSelectable(target)) {
+              blocked = true;
+              break;
+            }
+            candidate.push(formatHourString(h));
+          }
+          nextHours = blocked ? [slot.startTime] : candidate;
+        }
       }
-      candidate.push(formatHourString(h));
     }
-    setSelectedHours(candidate);
+
+    setSelectedHours(nextHours);
+    const nextTarget = buildDesiredTarget(courtId, selectedDate, nextHours);
+    if (!nextTarget) {
+      manualReleaseRef.current = false;
+      setHoldSyncState("idle");
+      scheduleHoldSync(null, 0);
+    } else {
+      scheduleHoldSync(nextTarget, HOLD_SYNC_DEBOUNCE_MS);
+    }
+  };
+
+  const handleManualReleaseHold = () => {
+    manualReleaseRef.current = true;
+    setHoldSyncState("released");
+    scheduleHoldSync(null, 0);
+    toast.success("Đã hủy giữ chỗ");
   };
 
   const handleRequestHold = () => {
@@ -463,44 +783,60 @@ export default function BookingWidget({
       toast.error("Vui lòng đăng nhập để giữ chỗ");
       return;
     }
-    if (!selectionRange || isMaintenance) return;
-    holdMutation.mutate({
-      courtId,
-      date: selectedDate,
-      startTime: selectionRange.startTime,
-      endTime: selectionRange.endTime,
-    });
+    const target = buildDesiredTarget(courtId, selectedDate, selectedHours);
+    if (!target || isMaintenance) return;
+    scheduleHoldSync(target, 0);
   };
 
-  const onSubmitBooking = (values: BookingFormValues) => {
+  const onSubmitBooking = async (values: BookingFormValues) => {
+    if (isFlushingSubmit || bookingMutation.isPending) return;
     if (!user) {
       toast.error("Vui lòng đăng nhập để đặt sân");
       return;
     }
-    if (!selectionRange) {
+    const target = buildDesiredTarget(courtId, selectedDate, selectedHours);
+    if (!target) {
       toast.error("Vui lòng chọn khung giờ muốn đặt");
       return;
     }
-    if (holdEnabled && !activeHold) {
-      toast.error("Vui lòng nhấn Giữ chỗ 5 phút trước khi xác nhận đặt sân");
-      return;
+
+    let syncedHold: BookingHold | null = activeHold;
+    if (holdEnabled) {
+      setIsFlushingSubmit(true);
+      try {
+        syncedHold = await flushHoldSync(target);
+      } finally {
+        setIsFlushingSubmit(false);
+      }
+      if (!matchesActiveHold(syncedHold, target)) {
+        return;
+      }
     }
+
+    clearHoldDebounce();
     bookingMutation.mutate({
-      courtId,
-      date: selectedDate,
-      startTime: selectionRange.startTime,
-      endTime: selectionRange.endTime,
+      courtId: target.courtId,
+      date: target.date,
+      startTime: target.startTime,
+      endTime: target.endTime,
       customerName: values.customerName,
       customerPhone: values.customerPhone,
       racketCount,
       shuttlecockTubes,
       note: values.note?.trim() || undefined,
-      holdId: activeHold?.holdId,
+      holdId: holdEnabled ? syncedHold?.holdId : undefined,
     });
   };
 
   const holdProgress = Math.min(100, Math.max(0, Math.round((remainingMs / HOLD_TOTAL_MS) * 100)));
-  const canFillForm = Boolean(user && selectionRange && (!holdEnabled || activeHold));
+  const isHoldSyncing = holdSyncState === "syncing";
+  const isResizingHold = Boolean(
+    activeHold &&
+      selectionRange &&
+      (activeHold.startTime !== selectionRange.startTime ||
+        activeHold.endTime !== selectionRange.endTime)
+  );
+  const canFillForm = Boolean(user && selectionRange);
   const slotGroups = useMemo(() => groupSlotsByPeriod(slotsData?.slots ?? []), [slotsData?.slots]);
   const extrasCount = racketCount + shuttlecockTubes;
 
@@ -1003,17 +1339,26 @@ export default function BookingWidget({
                 </p>
               ) : (
                 <>
-                  {/* Active 5-minute Hold Strip — auto-acquired on slot selection */}
+                  {/* Active 5-minute Hold Strip — seamless zero-gap auto-hold */}
                   {holdEnabled && activeHold && (
                     <div className="rounded-lg border border-emerald-600/30 bg-emerald-50/50 p-3 dark:bg-emerald-950/20">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Clock className="size-4 text-emerald-700 dark:text-emerald-400" strokeWidth={1.5} />
-                          <span className="text-xs font-medium text-foreground">
-                            Đang giữ chỗ {activeHold.startTime}–{activeHold.endTime}
+                        <div className="flex min-w-0 items-center gap-2">
+                          {isResizingHold || isHoldSyncing ? (
+                            <Loader2 className="size-4 shrink-0 animate-spin text-emerald-700 dark:text-emerald-400" />
+                          ) : (
+                            <Clock
+                              className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                              strokeWidth={1.5}
+                            />
+                          )}
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {isResizingHold && selectionRange
+                              ? `Đang cập nhật giữ chỗ ${selectionRange.startTime}–${selectionRange.endTime}`
+                              : `Đang giữ chỗ ${activeHold.startTime}–${activeHold.endTime}`}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2">
                           <span
                             className="font-mono text-sm font-medium tabular-nums text-emerald-700 dark:text-emerald-400"
                             data-testid="hold-countdown"
@@ -1022,10 +1367,7 @@ export default function BookingWidget({
                           </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              setHoldDismissed(true);
-                              void releaseHoldBestEffort(activeHold, true);
-                            }}
+                            onClick={handleManualReleaseHold}
                             aria-label="Hủy giữ chỗ"
                             className="rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                           >
@@ -1037,36 +1379,55 @@ export default function BookingWidget({
                     </div>
                   )}
 
-                  {holdEnabled && !activeHold && !holdDismissed && (
-                    <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                      <Loader2 className="size-3.5 animate-spin" />
-                      <span>{isHoldPending ? "Đang giữ chỗ trong 5 phút..." : "Đang khóa khung giờ..."}</span>
-                    </div>
-                  )}
+                  {holdEnabled &&
+                    !activeHold &&
+                    (holdSyncState === "debouncing" || holdSyncState === "syncing") && (
+                      <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                        <Loader2 className="size-3.5 animate-spin" />
+                        <span>
+                          {isHoldSyncing
+                            ? "Đang giữ chỗ tự động trong 5 phút..."
+                            : "Đang khóa khung giờ..."}
+                        </span>
+                      </div>
+                    )}
 
-                  {holdEnabled && !activeHold && holdDismissed && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full gap-1.5 active:scale-[0.99]"
-                      disabled={isHoldPending}
-                      onClick={() => {
-                        setHoldDismissed(false);
-                        handleRequestHold();
-                      }}
-                      data-testid="hold-slot-btn"
-                    >
-                      {isHoldPending ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <Lock className="size-4" />
-                      )}
-                      Giữ chỗ lại (5 phút) · {selectionRange.startTime}–{selectionRange.endTime}
-                    </Button>
-                  )}
+                  {holdEnabled &&
+                    !activeHold &&
+                    (holdSyncState === "released" ||
+                      holdSyncState === "expired" ||
+                      holdSyncState === "error") && (
+                      <div className="space-y-2">
+                        {holdSyncState === "expired" && (
+                          <p className="text-center text-xs text-amber-700 dark:text-amber-400">
+                            Phiên giữ chỗ đã kết thúc. Bấm bên dưới hoặc xác nhận đặt sân để giữ chỗ lại.
+                          </p>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="w-full gap-1.5 active:scale-[0.99]"
+                          disabled={isHoldSyncing}
+                          onClick={handleRequestHold}
+                          data-testid="hold-slot-btn"
+                        >
+                          {isHoldSyncing ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : (
+                            <Lock className="size-4" />
+                          )}
+                          Giữ chỗ lại (5 phút) · {selectionRange.startTime}–{selectionRange.endTime}
+                        </Button>
+                      </div>
+                    )}
 
                   {canFillForm && (
-                    <form onSubmit={handleSubmit(onSubmitBooking)} className="space-y-3 pt-1">
+                    <form
+                      onSubmit={(e) => {
+                        void handleSubmit(onSubmitBooking)(e);
+                      }}
+                      className="space-y-3 pt-1"
+                    >
                       <div className="grid gap-2.5 sm:grid-cols-2">
                         <div className="space-y-1">
                           <Label htmlFor="customerName" className="text-xs">
@@ -1123,11 +1484,13 @@ export default function BookingWidget({
 
                       <Button
                         type="submit"
-                        disabled={bookingMutation.isPending}
+                        disabled={isFlushingSubmit || bookingMutation.isPending}
                         data-testid="booking-submit-btn"
                         className="w-full gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 active:scale-[0.99]"
                       >
-                        {bookingMutation.isPending && <Loader2 className="size-4 animate-spin" />}
+                        {(isFlushingSubmit || bookingMutation.isPending) && (
+                          <Loader2 className="size-4 animate-spin" />
+                        )}
                         Xác nhận đặt sân
                         {quoteData ? ` · ${formatVnd(quoteData.totalPrice)}` : ""}
                       </Button>

@@ -358,7 +358,7 @@ describe("User Booking Lifecycle & Concurrency Stress Tests (Task 6)", () => {
   describe("PATCH /api/bookings/:id/cancel", () => {
     it("enforces exact 2-hour UTC+7 cutoff deterministically, frees slot on cancel, and prevents double-cancel race", async () => {
       const fixture = await seedCourtFixture();
-      const targetDate = "2026-12-20";
+      const targetDate = addDaysVN(getTodayDateVN(), 5);
       const twoHoursBefore = parseSlotDateTime(targetDate, "15:00");
 
       const booking = await Booking.create({

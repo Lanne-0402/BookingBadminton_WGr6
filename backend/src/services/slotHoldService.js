@@ -6,8 +6,9 @@ const { logEvent } = require("../utils/logger");
 
 const HOLD_TTL_MS = 5 * 60 * 1000;
 const MUTEX_TTL_MS = 5000;
-const MUTEX_MAX_ATTEMPTS = 10;
-const MUTEX_RETRY_MS = 50;
+const MUTEX_MAX_ATTEMPTS = 20;
+const MUTEX_RETRY_BASE_MS = 40;
+const MUTEX_RETRY_JITTER_MS = 25;
 
 /**
  * @param {number} status
@@ -55,7 +56,7 @@ const createSlotHoldService = (options = {}) => {
     for (let attempt = 0; attempt < MUTEX_MAX_ATTEMPTS; attempt += 1) {
       token = await store.acquireMutex(key, MUTEX_TTL_MS);
       if (token) break;
-      await sleep(MUTEX_RETRY_MS);
+      await sleep(MUTEX_RETRY_BASE_MS + Math.floor(Math.random() * MUTEX_RETRY_JITTER_MS));
     }
 
     if (!token) {
@@ -71,7 +72,7 @@ const createSlotHoldService = (options = {}) => {
   };
 
   /**
-   * Acquire a 5-minute hold for `userId` on `slots` (evicting any prior hold owned by `userId`).
+   * Acquire, zero-gap resize, or replace a 5-minute hold for `userId` and return diff metadata.
    * @param {{
    *   userId: string,
    *   courtId: string,
@@ -81,7 +82,7 @@ const createSlotHoldService = (options = {}) => {
    *   slots: string[]
    * }} params
    */
-  const acquireUserHold = async (params) => {
+  const acquireUserHoldWithMeta = async (params) => {
     if (!isHoldEnabled()) {
       throw httpError(503, "Tính năng giữ chỗ tạm thời đang tắt");
     }
@@ -108,15 +109,39 @@ const createSlotHoldService = (options = {}) => {
       throw httpError(409, "Khung giờ đang có người khác giữ chỗ");
     }
 
-    logEvent("info", "hold.acquired", {
-      holdId: res.hold.holdId,
-      userId: params.userId,
-      courtId: params.courtId,
-      date: params.date,
-      slots: params.slots,
-    });
-    return res.hold;
+    if (res.action !== "noop") {
+      logEvent("info", "hold.acquired", {
+        holdId: res.hold.holdId,
+        action: res.action,
+        userId: params.userId,
+        courtId: params.courtId,
+        date: params.date,
+        slots: params.slots,
+        addedSlots: res.addedSlots,
+        removedSlots: res.removedSlots,
+      });
+    }
+    return {
+      hold: res.hold,
+      action: res.action,
+      evictedHold: res.evictedHold,
+      addedSlots: res.addedSlots,
+      removedSlots: res.removedSlots,
+    };
   };
+
+  /**
+   * Acquire a 5-minute hold for `userId` on `slots` (zero-gap resize on overlap; evicts disjoint prior hold).
+   * @param {{
+   *   userId: string,
+   *   courtId: string,
+   *   date: string,
+   *   startTime: string,
+   *   endTime: string,
+   *   slots: string[]
+   * }} params
+   */
+  const acquireUserHold = async (params) => (await acquireUserHoldWithMeta(params)).hold;
 
   /**
    * Release a hold owned by `userId` and return its metadata when available.
@@ -229,6 +254,7 @@ const createSlotHoldService = (options = {}) => {
     isHoldEnabled,
     withCourtDateLock,
     acquireUserHold,
+    acquireUserHoldWithMeta,
     releaseUserHold,
     getSlotHoldMap,
     assertCanBookSlots,
