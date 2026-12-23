@@ -266,4 +266,125 @@ describe("slotLockStore & slotHoldService (Task 4)", () => {
       })
     ).resolves.toBeUndefined();
   });
+
+  it("resizes overlapping holds atomically in-place, preserving holdId and original TTL without releasing kept slots", async () => {
+    let now = 1_700_000_000_000;
+    const nowFn = () => now;
+    const store = createSlotLockStore({ nowFn });
+    const service = createSlotHoldService({ store, nowFn, isEnabledFn: () => true });
+
+    const created = await service.acquireUserHoldWithMeta({
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "19:00",
+      endTime: "20:00",
+      slots: ["19:00"],
+    });
+    expect(created.action).toBe("created");
+    expect(created.addedSlots).toEqual(["19:00"]);
+    expect(created.removedSlots).toEqual([]);
+    const originalHoldId = created.hold.holdId;
+    const originalExpiresAt = created.hold.expiresAt;
+
+    // 90 seconds later: extend 19:00 -> 19:00-21:00
+    now += 90_000;
+    const extended = await service.acquireUserHoldWithMeta({
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "19:00",
+      endTime: "21:00",
+      slots: ["19:00", "20:00"],
+    });
+    expect(extended.action).toBe("resized");
+    expect(extended.hold.holdId).toBe(originalHoldId);
+    expect(extended.hold.expiresAt).toBe(originalExpiresAt);
+    expect(extended.hold.ttlSeconds).toBe(210);
+    expect(extended.addedSlots).toEqual(["20:00"]);
+    expect(extended.removedSlots).toEqual([]);
+    expect(extended.evictedHold).toBeNull();
+
+    // Identical repeat request -> noop
+    const noop = await service.acquireUserHoldWithMeta({
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "19:00",
+      endTime: "21:00",
+      slots: ["19:00", "20:00"],
+    });
+    expect(noop.action).toBe("noop");
+    expect(noop.hold.holdId).toBe(originalHoldId);
+
+    // Shrink 19:00-21:00 -> 19:00-20:00 -> only 20:00 released, 19:00 preserved
+    now += 10_000;
+    const shrunk = await service.acquireUserHoldWithMeta({
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "19:00",
+      endTime: "20:00",
+      slots: ["19:00"],
+    });
+    expect(shrunk.action).toBe("resized");
+    expect(shrunk.hold.holdId).toBe(originalHoldId);
+    expect(shrunk.hold.expiresAt).toBe(originalExpiresAt);
+    expect(shrunk.addedSlots).toEqual([]);
+    expect(shrunk.removedSlots).toEqual(["20:00"]);
+
+    const afterShrink = await service.getSlotHoldMap("court1", "2026-12-20", ["19:00", "20:00"]);
+    expect(afterShrink["19:00"]?.holdId).toBe(originalHoldId);
+    expect(afterShrink["20:00"]).toBeUndefined();
+
+    // Another user holds 20:00 -> userA attempting to extend into 20:00 fails with 409 and keeps 19:00 intact
+    await service.acquireUserHold({
+      userId: "userB",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "20:00",
+      endTime: "21:00",
+      slots: ["20:00"],
+    });
+
+    const rawConflict = await store.acquireHold({
+      holdId: "unused-id",
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "19:00",
+      endTime: "21:00",
+      slots: ["19:00", "20:00"],
+      ttlMs: HOLD_TTL_MS,
+    });
+    expect(rawConflict).toEqual({
+      ok: false,
+      reason: "SLOT_HELD",
+      conflictSlots: ["20:00"],
+    });
+
+    const stillOwned = await service.getSlotHoldMap("court1", "2026-12-20", ["19:00", "20:00"]);
+    expect(stillOwned["19:00"]?.holdId).toBe(originalHoldId);
+    expect(stillOwned["20:00"]?.userId).toBe("userB");
+
+    // Disjoint move (10:00-11:00) -> replaces with fresh holdId + fresh 300s TTL + returns evictedHold
+    now += 20_000;
+    const replaced = await service.acquireUserHoldWithMeta({
+      userId: "userA",
+      courtId: "court1",
+      date: "2026-12-20",
+      startTime: "10:00",
+      endTime: "11:00",
+      slots: ["10:00"],
+    });
+    expect(replaced.action).toBe("replaced");
+    expect(replaced.hold.holdId).not.toBe(originalHoldId);
+    expect(replaced.hold.ttlSeconds).toBe(300);
+    expect(Date.parse(replaced.hold.expiresAt)).toBe(now + HOLD_TTL_MS);
+    expect(replaced.evictedHold?.holdId).toBe(originalHoldId);
+
+    const afterReplace = await service.getSlotHoldMap("court1", "2026-12-20", ["10:00", "19:00"]);
+    expect(afterReplace["10:00"]?.holdId).toBe(replaced.hold.holdId);
+    expect(afterReplace["19:00"]).toBeUndefined();
+  });
 });

@@ -16,6 +16,21 @@ const { logEvent } = require("../utils/logger");
  * }} HoldRecord
  *
  * @typedef {{ holdId: string, userId: string, expiresAt: string }} SlotHoldEntry
+ *
+ * @typedef {"created" | "resized" | "replaced" | "noop"} AcquireHoldAction
+ *
+ * @typedef {{
+ *   ok: true,
+ *   hold: HoldRecord,
+ *   action: AcquireHoldAction,
+ *   evictedHold: HoldRecord | null,
+ *   addedSlots: string[],
+ *   removedSlots: string[]
+ * } | {
+ *   ok: false,
+ *   reason: "SLOT_HELD",
+ *   conflictSlots: string[]
+ * }} AcquireHoldResult
  */
 
 const RELEASE_MUTEX_LUA = `
@@ -27,29 +42,142 @@ return 0
 
 const ACQUIRE_HOLD_LUA = `
 local userKey = KEYS[1]
-local holdIdKey = KEYS[2]
+local newHoldIdKey = KEYS[2]
 local userId = ARGV[1]
-local holdId = ARGV[2]
+local newHoldId = ARGV[2]
 local ttlMs = tonumber(ARGV[3])
-local holdJson = ARGV[4]
-local slotJson = ARGV[5]
+local courtId = ARGV[4]
+local date = ARGV[5]
+local startTime = ARGV[6]
+local endTime = ARGV[7]
+local newSlots = cjson.decode(ARGV[8])
+local freshExpiresAt = ARGV[9]
 
-for i = 3, #KEYS do
-  local existing = redis.call("GET", KEYS[i])
+local conflicts = {}
+local ownedByHour = {}
+for i = 1, #newSlots do
+  local h = newSlots[i]
+  local existing = redis.call("GET", KEYS[2 + i])
   if existing then
     local parsed = cjson.decode(existing)
     if parsed.userId ~= userId then
-      return {0, KEYS[i]}
+      table.insert(conflicts, h)
+    else
+      ownedByHour[h] = parsed
     end
   end
 end
 
+if #conflicts > 0 then
+  return {0, cjson.encode(conflicts)}
+end
+
 local prevHoldId = redis.call("GET", userKey)
+local prev = nil
+local prevHoldKey = nil
+local prevPttl = -2
 if prevHoldId then
-  local prevHoldKey = "hold:id:" .. prevHoldId
+  prevHoldKey = "hold:id:" .. prevHoldId
   local prevRaw = redis.call("GET", prevHoldKey)
   if prevRaw then
-    local prev = cjson.decode(prevRaw)
+    prev = cjson.decode(prevRaw)
+    prevPttl = redis.call("PTTL", prevHoldKey)
+  end
+end
+
+local newSet = {}
+for _, h in ipairs(newSlots) do
+  newSet[h] = true
+end
+
+local prevSet = {}
+local hasOverlap = false
+if prev and prevPttl > 0 and prev.courtId == courtId and prev.date == date then
+  for _, h in ipairs(prev.slots) do
+    prevSet[h] = true
+    if newSet[h] then
+      hasOverlap = true
+    end
+  end
+end
+
+if hasOverlap then
+  local added = {}
+  local removed = {}
+  for _, h in ipairs(newSlots) do
+    if not prevSet[h] then
+      table.insert(added, h)
+    end
+  end
+  for _, h in ipairs(prev.slots) do
+    if not newSet[h] then
+      table.insert(removed, h)
+    end
+  end
+
+  if #added == 0 and #removed == 0 then
+    local missing = false
+    for _, h in ipairs(newSlots) do
+      local owned = ownedByHour[h]
+      if not owned or owned.holdId ~= prevHoldId then
+        missing = true
+        break
+      end
+    end
+    if not missing then
+      return {1, "noop", cjson.encode(prev), "", "[]", "[]"}
+    end
+  end
+
+  for _, h in ipairs(removed) do
+    local oldSlotKey = "hold:slot:" .. prev.courtId .. ":" .. prev.date .. ":" .. h
+    local oldSlotRaw = redis.call("GET", oldSlotKey)
+    if oldSlotRaw then
+      local oldSlot = cjson.decode(oldSlotRaw)
+      if oldSlot.holdId == prevHoldId then
+        redis.call("DEL", oldSlotKey)
+      end
+    end
+  end
+
+  local preservedSlotJson = cjson.encode({
+    holdId = prevHoldId,
+    userId = userId,
+    expiresAt = prev.expiresAt,
+  })
+  for i = 1, #newSlots do
+    local h = newSlots[i]
+    local owned = ownedByHour[h]
+    if (not prevSet[h]) or (not owned) or (owned.holdId ~= prevHoldId) then
+      redis.call("SET", KEYS[2 + i], preservedSlotJson, "PX", prevPttl)
+    end
+  end
+
+  local updatedHold = {
+    holdId = prevHoldId,
+    userId = userId,
+    courtId = courtId,
+    date = date,
+    startTime = startTime,
+    endTime = endTime,
+    slots = newSlots,
+    expiresAt = prev.expiresAt,
+    ttlSeconds = math.max(1, math.ceil(prevPttl / 1000)),
+  }
+  local updatedHoldJson = cjson.encode(updatedHold)
+  redis.call("SET", prevHoldKey, updatedHoldJson, "PX", prevPttl)
+  redis.call("PEXPIRE", userKey, prevPttl)
+  local addedJson = (#added > 0) and cjson.encode(added) or "[]"
+  local removedJson = (#removed > 0) and cjson.encode(removed) or "[]"
+  return {1, "resized", updatedHoldJson, "", addedJson, removedJson}
+end
+
+local evictedJson = ""
+if prevHoldId then
+  if prev then
+    if prevPttl > 0 or prevPttl == -1 then
+      evictedJson = cjson.encode(prev)
+    end
     for _, h in ipairs(prev.slots) do
       local oldSlotKey = "hold:slot:" .. prev.courtId .. ":" .. prev.date .. ":" .. h
       local oldSlotRaw = redis.call("GET", oldSlotKey)
@@ -65,12 +193,31 @@ if prevHoldId then
   redis.call("DEL", userKey)
 end
 
-for i = 3, #KEYS do
-  redis.call("SET", KEYS[i], slotJson, "PX", ttlMs)
+local freshSlotJson = cjson.encode({
+  holdId = newHoldId,
+  userId = userId,
+  expiresAt = freshExpiresAt,
+})
+local freshHold = {
+  holdId = newHoldId,
+  userId = userId,
+  courtId = courtId,
+  date = date,
+  startTime = startTime,
+  endTime = endTime,
+  slots = newSlots,
+  expiresAt = freshExpiresAt,
+  ttlSeconds = math.max(1, math.floor((ttlMs / 1000) + 0.5)),
+}
+local freshHoldJson = cjson.encode(freshHold)
+
+for i = 1, #newSlots do
+  redis.call("SET", KEYS[2 + i], freshSlotJson, "PX", ttlMs)
 end
-redis.call("SET", holdIdKey, holdJson, "PX", ttlMs)
-redis.call("SET", userKey, holdId, "PX", ttlMs)
-return {1}
+redis.call("SET", newHoldIdKey, freshHoldJson, "PX", ttlMs)
+redis.call("SET", userKey, newHoldId, "PX", ttlMs)
+local action = (evictedJson ~= "") and "replaced" or "created"
+return {1, action, freshHoldJson, evictedJson, cjson.encode(newSlots), "[]"}
 `;
 
 const RELEASE_HOLD_BY_ID_LUA = `
@@ -132,16 +279,25 @@ const createSlotLockStore = (options = {}) => {
 
   /**
    * @param {string} key
-   * @returns {string | null}
+   * @returns {{ value: string, expiresAt: number } | null}
    */
-  const memGet = (key) => {
+  const memGetEntry = (key) => {
     const entry = memory.get(key);
     if (!entry) return null;
     if (entry.expiresAt <= getNow()) {
       memory.delete(key);
       return null;
     }
-    return entry.value;
+    return entry;
+  };
+
+  /**
+   * @param {string} key
+   * @returns {string | null}
+   */
+  const memGet = (key) => {
+    const entry = memGetEntry(key);
+    return entry ? entry.value : null;
   };
 
   /**
@@ -247,6 +403,10 @@ const createSlotLockStore = (options = {}) => {
   };
 
   /**
+   * Atomically acquire, resize (zero-gap overlapping diff), or replace a user's hold.
+   * Overlapping resizes on the same `(courtId, date)` preserve `holdId` and remaining TTL
+   * without ever releasing already-held slots.
+   *
    * @param {{
    *   holdId: string,
    *   userId: string,
@@ -257,7 +417,7 @@ const createSlotLockStore = (options = {}) => {
    *   slots: string[],
    *   ttlMs: number
    * }} params
-   * @returns {Promise<{ ok: true, hold: HoldRecord } | { ok: false, reason: "SLOT_HELD", conflictSlots: string[] }>}
+   * @returns {Promise<AcquireHoldResult>}
    */
   const acquireHold = async ({
     holdId,
@@ -269,7 +429,8 @@ const createSlotLockStore = (options = {}) => {
     slots,
     ttlMs,
   }) => {
-    const expiresAt = new Date(getNow() + ttlMs).toISOString();
+    const nowMs = getNow();
+    const expiresAt = new Date(nowMs + ttlMs).toISOString();
     /** @type {HoldRecord} */
     const holdRecord = {
       holdId,
@@ -278,21 +439,22 @@ const createSlotLockStore = (options = {}) => {
       date,
       startTime,
       endTime,
-      slots,
+      slots: [...slots],
       expiresAt,
-      ttlSeconds: Math.round(ttlMs / 1000),
+      ttlSeconds: Math.max(1, Math.round(ttlMs / 1000)),
     };
     /** @type {SlotHoldEntry} */
     const slotEntry = { holdId, userId, expiresAt };
     const holdJson = JSON.stringify(holdRecord);
     const slotJson = JSON.stringify(slotEntry);
+    const slotsJson = JSON.stringify(slots);
     const slotKeys = slots.map((h) => slotKey(courtId, date, h));
 
     return runWithFallback(
       "acquireHold",
       async (client) => {
         const keys = [userHoldKey(userId), holdIdKey(holdId), ...slotKeys];
-        const res = /** @type {[number, string?]} */ (
+        const res = /** @type {any[]} */ (
           await client.eval(
             ACQUIRE_HOLD_LUA,
             keys.length,
@@ -300,22 +462,51 @@ const createSlotLockStore = (options = {}) => {
             userId,
             holdId,
             String(ttlMs),
-            holdJson,
-            slotJson
+            courtId,
+            date,
+            startTime,
+            endTime,
+            slotsJson,
+            expiresAt
           )
         );
         if (Number(res[0]) !== 1) {
+          /** @type {string[]} */
+          let conflictSlots = [...slots];
+          if (res[1]) {
+            try {
+              const parsed = JSON.parse(String(res[1]));
+              conflictSlots = Array.isArray(parsed) ? parsed.map(String) : [String(res[1])];
+            } catch {
+              conflictSlots = [String(res[1])];
+            }
+          }
           return {
             ok: false,
             reason: /** @type {"SLOT_HELD"} */ ("SLOT_HELD"),
-            conflictSlots: res[1] ? [res[1]] : slots,
+            conflictSlots,
           };
         }
-        return { ok: true, hold: holdRecord };
+
+        const action = /** @type {AcquireHoldAction} */ (String(res[1] || "created"));
+        const hold = res[2] ? /** @type {HoldRecord} */ (JSON.parse(String(res[2]))) : holdRecord;
+        const evictedHold = res[3] ? /** @type {HoldRecord} */ (JSON.parse(String(res[3]))) : null;
+        const parsedAdded = res[4] ? JSON.parse(String(res[4])) : [];
+        const parsedRemoved = res[5] ? JSON.parse(String(res[5])) : [];
+        return {
+          ok: true,
+          hold,
+          action,
+          evictedHold,
+          addedSlots: Array.isArray(parsedAdded) ? parsedAdded : [],
+          removedSlots: Array.isArray(parsedRemoved) ? parsedRemoved : [],
+        };
       },
       () => {
         /** @type {string[]} */
         const conflictSlots = [];
+        /** @type {Record<string, SlotHoldEntry>} */
+        const ownedByHour = {};
         for (const hour of slots) {
           const raw = memGet(slotKey(courtId, date, hour));
           if (raw) {
@@ -323,6 +514,8 @@ const createSlotLockStore = (options = {}) => {
             const existing = JSON.parse(raw);
             if (existing.userId !== userId) {
               conflictSlots.push(hour);
+            } else {
+              ownedByHour[hour] = existing;
             }
           }
         }
@@ -335,8 +528,97 @@ const createSlotLockStore = (options = {}) => {
         }
 
         const prevHoldId = memGet(userHoldKey(userId));
+        const prevEntry = prevHoldId ? memGetEntry(holdIdKey(prevHoldId)) : null;
+        const prevPttl = prevEntry ? prevEntry.expiresAt - getNow() : 0;
+        /** @type {HoldRecord | null} */
+        const prev = prevEntry && prevPttl > 0 ? JSON.parse(prevEntry.value) : null;
+
+        const newSet = new Set(slots);
+        const prevSet = new Set(prev?.slots || []);
+        const hasOverlap = Boolean(
+          prev &&
+            prev.courtId === courtId &&
+            prev.date === date &&
+            prev.slots.some((h) => newSet.has(h))
+        );
+
+        if (hasOverlap && prev && prevHoldId) {
+          const addedSlots = slots.filter((h) => !prevSet.has(h));
+          const removedSlots = prev.slots.filter((h) => !newSet.has(h));
+
+          if (addedSlots.length === 0 && removedSlots.length === 0) {
+            const missing = slots.some(
+              (h) => !ownedByHour[h] || ownedByHour[h].holdId !== prevHoldId
+            );
+            if (!missing) {
+              return {
+                ok: true,
+                hold: prev,
+                action: /** @type {const} */ ("noop"),
+                evictedHold: null,
+                addedSlots: [],
+                removedSlots: [],
+              };
+            }
+          }
+
+          for (const hour of removedSlots) {
+            const sKey = slotKey(prev.courtId, prev.date, hour);
+            const oldRaw = memGet(sKey);
+            if (oldRaw) {
+              /** @type {SlotHoldEntry} */
+              const oldSlot = JSON.parse(oldRaw);
+              if (oldSlot.holdId === prevHoldId) {
+                memory.delete(sKey);
+              }
+            }
+          }
+
+          const preservedSlotJson = JSON.stringify({
+            holdId: prevHoldId,
+            userId,
+            expiresAt: prev.expiresAt,
+          });
+          for (const hour of slots) {
+            const owned = ownedByHour[hour];
+            if (!prevSet.has(hour) || !owned || owned.holdId !== prevHoldId) {
+              memSet(slotKey(courtId, date, hour), preservedSlotJson, prevPttl);
+            }
+          }
+
+          /** @type {HoldRecord} */
+          const updatedHold = {
+            holdId: prevHoldId,
+            userId,
+            courtId,
+            date,
+            startTime,
+            endTime,
+            slots: [...slots],
+            expiresAt: prev.expiresAt,
+            ttlSeconds: Math.max(1, Math.ceil(prevPttl / 1000)),
+          };
+          memSet(holdIdKey(prevHoldId), JSON.stringify(updatedHold), prevPttl);
+          memSet(userHoldKey(userId), prevHoldId, prevPttl);
+          return {
+            ok: true,
+            hold: updatedHold,
+            action: /** @type {const} */ ("resized"),
+            evictedHold: null,
+            addedSlots,
+            removedSlots,
+          };
+        }
+
+        /** @type {HoldRecord | null} */
+        let evictedHold = null;
         if (prevHoldId) {
-          memReleaseHoldById(prevHoldId, userId);
+          const released = memReleaseHoldById(prevHoldId, userId);
+          if (released.status === "RELEASED" && released.hold) {
+            evictedHold = released.hold;
+          } else {
+            memory.delete(userHoldKey(userId));
+          }
         }
 
         for (const hour of slots) {
@@ -344,7 +626,14 @@ const createSlotLockStore = (options = {}) => {
         }
         memSet(holdIdKey(holdId), holdJson, ttlMs);
         memSet(userHoldKey(userId), holdId, ttlMs);
-        return { ok: true, hold: holdRecord };
+        return {
+          ok: true,
+          hold: holdRecord,
+          action: /** @type {AcquireHoldAction} */ (evictedHold ? "replaced" : "created"),
+          evictedHold,
+          addedSlots: [...slots],
+          removedSlots: [],
+        };
       }
     );
   };
