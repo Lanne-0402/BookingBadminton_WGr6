@@ -15,10 +15,8 @@ import {
   MapPin,
   RotateCcw,
   Send,
-  ShieldAlert,
   Sparkles,
   Timer,
-  X,
 } from "lucide-react";
 import type {
   AiBookingSummary,
@@ -73,18 +71,6 @@ const SURFACE_LABELS: Readonly<Record<SurfaceType, string>> = {
   THAM_PVC: "Thảm PVC",
   SAN_GO: "Sân gỗ",
   TIEU_CHUAN: "Tiêu chuẩn",
-};
-
-const AMENITY_SHORT_LABELS: Readonly<Record<string, string>> = {
-  PARKING: "Giữ xe",
-  CAR_PARKING: "Bãi ô tô",
-  CANTEEN: "Căn tin",
-  RACKET_RENTAL: "Thuê vợt",
-  SHOWER: "Phòng tắm",
-  WIFI: "Wifi",
-  FREE_WATER: "Nước miễn phí",
-  AC_LOUNGE: "Khu chờ máy lạnh",
-  INDOOR: "Trong nhà",
 };
 
 const HOLD_TOTAL_MS = 5 * 60 * 1000;
@@ -479,7 +465,7 @@ function AiBookingAssistantInner() {
             {messages.length === 0 && (
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
                 <p className="text-sm text-slate-700 dark:text-slate-200">
-                  Chào {user ? user.name : "bạn"}, hãy nhắn ngày giờ hoặc khu vực muốn chơi. Hệ thống sẽ kiểm tra lịch trống và báo giá trực tiếp từ máy chủ.
+                  Chào {user ? user.name : "bạn"}, bạn cần tìm sân trống, xem giá hay đặt lịch nhanh cho ngày giờ nào?
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {STARTER_PROMPTS.map((prompt) => (
@@ -518,27 +504,6 @@ function AiBookingAssistantInner() {
                     )}
                   >
                     <p className="whitespace-pre-line">{msg.content}</p>
-                    {msg.mode && msg.role === "assistant" && (
-                      <div
-                        className={cn(
-                          "mt-1.5 flex items-center gap-1 text-[11px]",
-                          msg.mode === "guard-blocked"
-                            ? "text-amber-700 dark:text-amber-300"
-                            : "text-slate-400"
-                        )}
-                      >
-                        {msg.mode === "guard-blocked" ? (
-                          <>
-                            <ShieldAlert className="size-3 shrink-0" />
-                            <span>Bảo vệ phạm vi BooBad</span>
-                          </>
-                        ) : msg.mode === "llm" ? (
-                          "Gemini AI · Dữ liệu thật"
-                        ) : (
-                          "Tìm sân thông minh · Dữ liệu thật"
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {msg.recommendations && msg.recommendations.length > 0 && (
@@ -788,41 +753,6 @@ function AiBookingAssistantInner() {
 
             <div ref={bottomRef} />
           </div>
-
-          {lastIntent && (
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
-              <span className="truncate">
-                Đang nhớ:{" "}
-                {[
-                  lastIntent.date ? formatDateVN(lastIntent.date) : null,
-                  lastIntent.startTime
-                    ? `${lastIntent.startTime} (${lastIntent.durationHours ?? 2}h)`
-                    : null,
-                  lastIntent.surfaceType ? SURFACE_LABELS[lastIntent.surfaceType] : null,
-                  lastIntent.amenities && lastIntent.amenities.length > 0
-                    ? lastIntent.amenities.map((c) => AMENITY_SHORT_LABELS[c] || c).join(", ")
-                    : null,
-                  lastIntent.maxPrice ? `≤ ${formatVnd(lastIntent.maxPrice)}` : null,
-                  lastIntent.racketCount ? `${lastIntent.racketCount} vợt` : null,
-                  lastIntent.shuttlecockTubes ? `${lastIntent.shuttlecockTubes} ống cầu` : null,
-                  lastIntent.keyword || null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setLastIntent(null);
-                  setLastRecommendations([]);
-                }}
-                aria-label="Xóa ngữ cảnh đang nhớ"
-                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          )}
 
           {cooldownSec > 0 && (
             <div className="border-t border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
