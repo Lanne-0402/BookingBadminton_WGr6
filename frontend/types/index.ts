@@ -270,19 +270,30 @@ export interface AiChatTurn {
 }
 
 export interface AiParsedIntent {
-  action: "search" | "quote" | "book_draft" | "my_bookings" | "help";
+  action:
+    | "search"
+    | "quote"
+    | "book_draft"
+    | "my_bookings"
+    | "help"
+    | "compare"
+    | "explain_availability"
+    | "faq";
   date: string;
   dateExplicit: boolean;
   startTime: string;
   endTime: string;
   durationHours: number;
   timeExplicit: boolean;
+  durationExplicit?: boolean;
   surfaceType: SurfaceType | null;
+  amenities?: string[];
   maxPrice: number | null;
   sortByPrice: boolean;
   racketCount: number;
   shuttlecockTubes: number;
   keyword: string;
+  relativeShift?: "earlier" | "later" | "cheaper" | null;
 }
 
 export interface AiRecommendation {
@@ -292,6 +303,9 @@ export interface AiRecommendation {
   surfaceType: SurfaceType;
   facilityName: string;
   district: string;
+  amenities?: string[];
+  openTime?: string;
+  closeTime?: string;
   pricePerHour: number;
   peakPricePerHour: number;
   date: string;
@@ -300,6 +314,7 @@ export interface AiRecommendation {
   durationHours: number;
   requestedMatched: boolean;
   availableCount: number;
+  maxContiguousHours?: number;
   holdEnabled: boolean;
   extras: {
     racketCount: number;
@@ -339,11 +354,19 @@ export type AiIntentContext = Partial<
     | "durationHours"
     | "keyword"
     | "surfaceType"
+    | "amenities"
     | "maxPrice"
     | "racketCount"
     | "shuttlecockTubes"
   >
 >;
+
+export interface AiRecommendationRef {
+  courtId: string;
+  date?: string;
+  startTime?: string;
+  endTime?: string;
+}
 
 export interface AiChatPayload {
   message: string;
@@ -352,5 +375,6 @@ export interface AiChatPayload {
     courtId?: string;
     date?: string;
     lastIntent?: AiIntentContext;
+    lastRecommendations?: AiRecommendationRef[];
   };
 }
