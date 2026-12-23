@@ -572,4 +572,87 @@ describe("AI Booking Assistant (parser + service + /api/ai/assistant)", () => {
     expect(later.intent?.startTime).toBe("20:00");
     expect(later.intent?.endTime).toBe("21:00");
   });
+
+  it("preserves explicit duration, unlocks surfaceType on cheaper queries, cleans filler keywords, and enforces Layer 2 guard on soft followups", async () => {
+    const { facility } = await seedCourtFixture();
+    await Court.create({
+      name: "San Tieu Chuan Re",
+      slug: "san-tieu-chuan-re",
+      facilityId: facility._id,
+      surfaceType: "TIEU_CHUAN",
+      pricePerHour: 65000,
+      peakPricePerHour: 95000,
+      status: "ACTIVE",
+      isActive: true,
+    });
+
+    const targetDate = futureVnDate(3);
+    const localSvc = createAiAssistantService({ envFn: () => ({ AI_API_KEY: "" }) });
+
+    // 1. "có sân rẻ hơn mà 3 tiếng không" after a 2h THAM_PVC query -> durationHours=3, surfaceType unlocked, keyword empty
+    const cheaper3h = await localSvc.handleMessage({
+      message: "có sân rẻ hơn mà 3 tiếng không",
+      context: {
+        lastIntent: {
+          date: targetDate,
+          startTime: "14:00",
+          durationHours: 2,
+          keyword: "",
+          surfaceType: "THAM_PVC",
+        },
+      },
+    });
+    expect(cheaper3h.intent?.durationHours).toBe(3);
+    expect(cheaper3h.intent?.surfaceType).toBeNull();
+    expect(cheaper3h.intent?.keyword).toBe("");
+    expect(cheaper3h.recommendations.length).toBeGreaterThanOrEqual(1);
+    expect(cheaper3h.recommendations[0].durationHours).toBe(3);
+    expect(cheaper3h.recommendations[0].courtSlug).toBe("san-tieu-chuan-re");
+
+    // 2. Natural mid-conversation questions pass (explicit domain term -> booking; general followup -> followup_soft)
+    expect(classifyScope("sao không có 3 tiếng vậy", { hasLastIntent: true })).toEqual({
+      allowed: true,
+      reason: "booking",
+    });
+    expect(classifyScope("chỗ đó có thoáng mát không", { hasLastIntent: true })).toEqual({
+      allowed: true,
+      reason: "followup_soft",
+    });
+
+    // 3. Layer 2 LLM rejecting off-topic soft followup returns guard-blocked
+    const rejectFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({ inScope: false, reply: "Ngoài phạm vi." }),
+            },
+          },
+        ],
+      }),
+    }));
+    const llmGuardSvc = createAiAssistantService({
+      envFn: () => ({ AI_API_KEY: "gemini-test-key" }),
+      fetchFn: /** @type {any} */ (rejectFetch),
+    });
+
+    const blockedSoft = await llmGuardSvc.handleMessage({
+      message: "bạn ăn cơm chưa",
+      context: {
+        lastIntent: {
+          date: targetDate,
+          startTime: "14:00",
+          durationHours: 2,
+          keyword: "",
+          surfaceType: null,
+        },
+      },
+    });
+    expect(blockedSoft.mode).toBe("guard-blocked");
+    expect(blockedSoft.blockedReason).toBe("llm_out_of_scope");
+    expect(blockedSoft.recommendations).toEqual([]);
+  });
 });

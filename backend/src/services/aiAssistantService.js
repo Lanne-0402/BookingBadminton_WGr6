@@ -456,10 +456,11 @@ const createAiAssistantService = (options = {}) => {
       ) {
         const prevStartH = parseHour(lastIntent.startTime);
         const rawDur = Number(lastIntent.durationHours);
-        const safeDur =
-          Number.isInteger(rawDur) && rawDur >= 1 && rawDur <= 4
-            ? rawDur
-            : intent.durationHours;
+        const safeDur = intent.durationExplicit
+          ? intent.durationHours
+          : Number.isInteger(rawDur) && rawDur >= 1 && rawDur <= 4
+          ? rawDur
+          : intent.durationHours;
         let startH = prevStartH;
         if (intent.relativeShift === "earlier") {
           startH = Math.max(5, prevStartH - safeDur);
@@ -479,6 +480,7 @@ const createAiAssistantService = (options = {}) => {
       }
       if (
         !intent.surfaceType &&
+        intent.relativeShift !== "cheaper" &&
         (lastIntent.surfaceType === "THAM_PVC" ||
           lastIntent.surfaceType === "SAN_GO" ||
           lastIntent.surfaceType === "TIEU_CHUAN")
@@ -663,6 +665,8 @@ const createAiAssistantService = (options = {}) => {
     if (keywordMatched.length === 0 && scored.length > 0) {
       relaxedFilters = true;
       workingList = scored;
+      // Do not persist an unmatched slang/filler word into next turn's lastIntent.keyword
+      intent.keyword = "";
     }
 
     workingList.sort((a, b) => {
@@ -710,6 +714,7 @@ const createAiAssistantService = (options = {}) => {
           surfaceType: court.surfaceType,
           facilityName: facility.name,
           district: facility.district,
+          amenities: Array.isArray(facility.amenities) ? facility.amenities : [],
           pricePerHour: court.pricePerHour,
           peakPricePerHour: court.peakPricePerHour,
           date: intent.date,
@@ -769,6 +774,7 @@ const createAiAssistantService = (options = {}) => {
           courtName: r.courtName,
           facilityName: r.facilityName,
           district: r.district,
+          amenities: r.amenities,
           surfaceType: r.surfaceType,
           date: r.date,
           slot: `${r.startTime}-${r.endTime}`,
@@ -784,7 +790,7 @@ const createAiAssistantService = (options = {}) => {
         ? ["Thêm 2 vợt + 1 ống cầu", "Tìm sân giá rẻ hơn", "Xem lịch đặt sân của tôi"]
         : [`Tìm sân ngày ${formatDateVN(tomorrow)} 18h-20h`, "Tìm khung giờ buổi sáng 7h-9h"];
 
-    if (outOfScope && recommendations.length === 0) {
+    if (outOfScope && (recommendations.length === 0 || scope.reason === "followup_soft")) {
       return {
         reply: GUARD_REFUSAL_REPLY,
         mode: /** @type {const} */ ("guard-blocked"),
